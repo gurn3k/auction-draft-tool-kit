@@ -1,6 +1,7 @@
 // Turns an imported Yahoo league into app settings. Pure, so it is tested with
 // the engine. Nothing it returns is saved: Yahoo's data stays in memory (ADR 0014).
 import { CATEGORIES, YAHOO_DEFAULTS } from './valuation.js';
+import { leagueProblem } from './draft.js';
 
 // Yahoo league (from /api/yahoo/league) → app league + team names + warnings.
 export function leagueFromYahoo(y, current = YAHOO_DEFAULTS) {
@@ -20,14 +21,18 @@ export function leagueFromYahoo(y, current = YAHOO_DEFAULTS) {
 
   const teams = y.teams.length || y.numTeams;
   const myTeam = Math.max(0, y.teams.findIndex((t) => t.mine));
+  const league = {
+    teams,
+    budget: y.budget || current.budget || YAHOO_DEFAULTS.budget,
+    rosterSize: y.rosterSize || current.rosterSize,
+    minGames: current.minGames ?? YAHOO_DEFAULTS.minGames,
+    categories: categories.length ? categories : CATEGORIES.map((c) => c.key),
+  };
   return {
-    league: {
-      teams,
-      budget: y.budget || current.budget || YAHOO_DEFAULTS.budget,
-      rosterSize: y.rosterSize || current.rosterSize,
-      minGames: current.minGames ?? YAHOO_DEFAULTS.minGames,
-      categories: categories.length ? categories : CATEGORIES.map((c) => c.key),
-    },
+    league,
+    // A league the app can't price (say 30 teams, or a budget under $1 a spot)
+    // is refused with the reason, rather than imported and left to break the board.
+    problem: leagueProblem(league),
     teamNames: y.teams.map((t) => t.name),
     teamIndex: Object.fromEntries(y.teams.map((t, i) => [t.key, i])),
     myTeam,

@@ -1072,6 +1072,7 @@ async function importLeague(key) {
     return yahooFailed(err);
   }
   const r = leagueFromYahoo(league, state.league);
+  if (r.problem) return yahooMsg(`“${league.name}” can’t be imported: ${r.problem.message}`, 'error');
   const same = state.yahoo?.key === league.key;
   if (!state.yahoo) preYahoo = { league: state.league, draft: state.draft };
   const keep = same ? state.draft.picks.filter((p) => p.team < r.league.teams) : [];
@@ -1079,9 +1080,17 @@ async function importLeague(key) {
   state.draft = { ...newDraft(r.league, r.myTeam), picks: keep };
   state.draft.teams = r.teamNames.map((name, i) => ({ name: i === r.myTeam ? `${name} (me)` : name }));
   // Picks logged before a refresh come back once the user confirms it's that league.
-  const pending = pendingYahooPicks?.filter((p) => p.team < r.league.teams) ?? [];
-  if (!same && pending.length && confirm(`Restore the ${pending.length} pick${pending.length > 1 ? 's' : ''} you logged in “${league.name}” before the page reloaded?`)) {
-    state.draft.picks = pending;
+  // Each saved pick is replayed through the normal checks, so a pick that
+  // doesn't fit this league (a team it hasn't got, money it can't spend) is dropped.
+  const pending = pendingYahooPicks ?? [];
+  if (!same && pending.length && confirm(`Restore the ${pending.length} pick${pending.length > 1 ? 's' : ''} you logged before the page reloaded?`)) {
+    let restored = state.draft;
+    for (const p of pending) {
+      try { restored = addPick(restored, r.league, p); } catch { /* doesn't fit this league */ }
+    }
+    state.draft = restored;
+    const dropped = pending.length - restored.picks.length;
+    if (dropped) logMsg(`${dropped} saved pick${dropped > 1 ? 's' : ''} didn’t fit this league and ${dropped > 1 ? 'weren’t' : 'wasn’t'} restored.`, 'error');
   }
   pendingYahooPicks = null;
   state.yahoo = { key: league.key, name: league.name, warnings: r.warnings };

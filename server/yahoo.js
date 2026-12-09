@@ -56,7 +56,9 @@ export async function session(request, cfg) {
 
 // Yahoo rate-limits the API (agreement §2.c.v). A 429 or 503 is retried a few
 // times with exponential backoff and jitter, honouring Retry-After when sent.
-export const RETRY = { tries: 3, baseMs: 500, maxMs: 4000 };
+// Worst case: 2 waits of at most 2 seconds each.
+// Kept short: the waits must fit well inside a serverless function's time limit.
+export const RETRY = { tries: 2, baseMs: 500, maxMs: 2000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function backoffMs(attempt, retryAfter, { baseMs, maxMs } = RETRY, rand = Math.random) {

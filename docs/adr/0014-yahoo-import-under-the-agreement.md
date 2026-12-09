@@ -11,7 +11,7 @@ Yahoo approved Cap Drafter for its Fantasy Sports API. The API Access and Use Ag
 | **Approved use:** read-only access to "league budgets, roster settings, and scoring categories" to calculate auction values | Import those settings. Draft results aren't on the list, so **live sync doesn't ship** until Yahoo approves that data in writing. |
 | **§2.c.vii:** don't "store, cache or index the Yahoo Fantasy Information" | Nothing from Yahoo is saved: not on a server, not in localStorage. API responses are `Cache-Control: no-store`. |
 | **Attribution:** "Fantasy data provided by Yahoo Fantasy", in the footer, linked to an official Yahoo Fantasy page | Shown in the footer whenever a Yahoo league is on screen, linking to sports.yahoo.com/fantasy. |
-| **§2.c.v:** handle rate limits with retries, exponential backoff and error handling | A 429 or 503 is retried up to 3 times with capped, jittered backoff that honours Retry-After, then the user is told to try again. |
+| **§2.c.v:** handle rate limits with retries, exponential backoff and error handling | A 429 or 503 is retried up to 2 times with capped, jittered backoff that honours Retry-After, then the user is told to try again. |
 | **§2.c.xii, §3.e:** no profiling, advertising, resale or AI training | Yahoo data is used only to price the board. There's no AI feature touching it. |
 | **§3.d:** security to industry standard | Tokens are sealed in an AES-256-GCM, HttpOnly, Secure cookie; the client secret is only in Vercel's environment. OAuth `state` checked. League keys validated before use. |
 

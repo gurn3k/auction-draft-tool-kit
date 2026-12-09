@@ -70,8 +70,13 @@ test('valuing with the league’s categories leaves the others out', () => {
 test('sealed sessions round-trip and reject tampering or the wrong key', () => {
   const token = seal({ at: 'a', rt: 'r', exp: 1 }, SECRET);
   assert.deepEqual(unseal(token, SECRET), { at: 'a', rt: 'r', exp: 1 });
-  const bad = token.slice(0, -2) + (token.endsWith('A') ? 'BB' : 'AA');
-  assert.equal(unseal(bad, SECRET), null);
+  // Flip one real byte (IV, tag and body each), not the last base64 characters:
+  // those can be padding bits, which decode to the same bytes (a flaky test, 2026-12-09).
+  for (const at of [0, 12, 28]) {
+    const raw = Buffer.from(token, 'base64url');
+    raw[at] ^= 0x01;
+    assert.equal(unseal(raw.toString('base64url'), SECRET), null, `byte ${at} flipped`);
+  }
   assert.equal(unseal(token, `${SECRET}-other`), null);
   assert.equal(unseal('', SECRET), null);
   assert.throws(() => seal({}, 'short'), /SESSION_SECRET/);
@@ -209,3 +214,13 @@ test('no draft-results endpoint ships: live sync waits for Yahoo to approve that
   assert.throws(() => readFileSync(new URL('../api/yahoo/draft.js', import.meta.url)), { code: 'ENOENT' });
 });
 
+
+test('a league outside the app’s limits is refused with the reason, not imported', () => {
+  const base = parseLeague(fixture('league'));
+  const teams = (n) => Array.from({ length: n }, (_, i) => ({ key: `466.l.1.t.${i + 1}`, id: i + 1, name: `T${i + 1}`, mine: i === 0 }));
+  assert.equal(leagueFromYahoo(base).problem, null, 'the normal fixture imports');
+  assert.match(leagueFromYahoo({ ...base, teams: teams(30), numTeams: 30 }).problem.message, /Teams must be/);
+  assert.match(leagueFromYahoo({ ...base, teams: [], numTeams: null }).problem.message, /Teams must be/);
+  assert.match(leagueFromYahoo({ ...base, rosterSize: 40 }).problem.message, /Roster spots must be/);
+  assert.match(leagueFromYahoo({ ...base, budget: 5 }).problem.message, /Budget per team/);
+});

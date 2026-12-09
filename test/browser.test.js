@@ -384,3 +384,43 @@ test('Connect Yahoo imports a league in memory, saves only the user’s own data
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('hostile Yahoo data: HTML in names stays text, and an unusable league is refused', { skip }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const { parseLeague } = await import('../server/yahoo-parse.js');
+  const fx = parseLeague(JSON.parse(readFileSync(new URL('./fixtures/yahoo/league.json', import.meta.url), 'utf8')));
+  const evil = '<img src=x onerror="window.pwned=1">';
+  const good = { ...fx, name: evil, teams: fx.teams.map((t) => ({ ...t, name: `${evil}${t.id}` })), unsupported: [evil] };
+  const huge = { ...fx, key: '466.l.2', name: 'Huge', teams: Array.from({ length: 30 }, (_, i) => ({ key: `466.l.2.t.${i + 1}`, id: i + 1, name: `T${i}`, mine: false })), numTeams: 30 };
+  const leagues = [{ key: fx.key, name: evil, teams: 3, draftStatus: 'predraft', scoring: 'head' }, { key: '466.l.2', name: 'Huge', teams: 30, draftStatus: 'predraft', scoring: 'head' }];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('cap-drafter:help-seen', '1'));
+  await context.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: true, signedIn: true } }));
+  await context.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: { leagues } }));
+  await context.route('**/api/yahoo/league?*', (r) => r.fulfill({ json: { league: new URL(r.request().url()).searchParams.get('key') === '466.l.2' ? huge : good } }));
+  const page = await context.newPage();
+  page.on('dialog', (d) => d.accept());
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(base);
+  await page.waitForSelector('#players-body tr');
+
+  await page.click('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  await page.check('input[value="466.l.2"]');
+  await page.click('#league-import');
+  await page.waitForFunction(() => /can’t be imported/.test(document.getElementById('yahoo-status').textContent));
+  assert.match(await page.textContent('#yahoo-status'), /Teams must be a whole number from 2 to 20/);
+  assert.equal(await page.inputValue('[name=teams]'), '12', 'the setup is untouched');
+  assert.equal(await page.isHidden('#yahoo-credit'), true);
+
+  await page.click('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  await page.click('#league-import');
+  await page.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  assert.equal(await page.evaluate(() => window.pwned), undefined, 'no script ran');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('img[src="x"]').length), 0, 'no element was injected');
+  assert.ok((await page.textContent('#yahoo-status')).includes(evil), 'the name shows as plain text');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
