@@ -1,0 +1,211 @@
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { list, obj, parseLeague, parseLeagues } from '../server/yahoo-parse.js';
+import { SESSION_COOKIE, STATE_COOKIE, seal, unseal } from '../server/session.js';
+import { leagueFromYahoo } from '../site/lib/yahoo.js';
+import { CATEGORIES, YAHOO_DEFAULTS, valuePlayers } from '../site/lib/valuation.js';
+
+const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/yahoo/${name}.json`, import.meta.url), 'utf8'));
+const SECRET = 'test-secret-that-is-at-least-32-characters-long';
+
+// ---------- parsing Yahoo's JSON ----------
+test('obj merges fragments and list reads numbered collections', () => {
+  assert.deepEqual(obj([[{ a: 1 }, [], { b: 2 }], { c: 3 }]), { a: 1, b: 2, c: 3 });
+  assert.deepEqual(list({ 1: { x: 'b' }, 0: { x: 'a' }, count: 2 }, 'x'), ['a', 'b']);
+  assert.deepEqual(list([{ x: 1 }, { y: 2 }], 'x'), [1]);
+  assert.deepEqual(list(undefined, 'x'), []);
+});
+
+test('leagues: only the latest NBA season', () => {
+  const leagues = parseLeagues(fixture('leagues'));
+  assert.deepEqual(leagues.map((l) => l.key), ['466.l.12345', '466.l.67890']);
+  assert.deepEqual(leagues[0], {
+    key: '466.l.12345', name: 'Office Auction', teams: 12, season: '2026', draftStatus: 'predraft', scoring: 'head',
+    url: 'https://basketball.fantasysports.yahoo.com/nba/12345',
+  });
+});
+
+test('leagues: a user with no NBA leagues gets an empty list', () => {
+  assert.deepEqual(parseLeagues({ fantasy_content: { users: { 0: { user: [{ guid: 'x' }, { games: { count: 0 } }] }, count: 1 } } }), []);
+});
+
+test('league settings: roster spots without IL, categories, budget, teams', () => {
+  const l = parseLeague(fixture('league'));
+  assert.equal(l.rosterSize, 13, 'PG SG G SF PF F C×2 Util×2 BN×3; IL and IL+ excluded');
+  assert.deepEqual(l.categories, ['fg', 'ft', 'tpm', 'pts', 'reb', 'ast', 'stl', 'blk']);
+  assert.deepEqual(l.unsupported, ['DD'], 'display-only FGM/A and FTM/A are skipped, DD is unsupported');
+  assert.equal(l.budget, 250);
+  assert.equal(l.isAuction, true);
+  assert.deepEqual(l.teams.map((t) => [t.id, t.name, t.mine]), [[1, "Gurn's Grinders", true], [2, 'Dunk Tank', false], [3, 'Brick City', false]]);
+});
+
+// ---------- league → app settings ----------
+test('an imported league sets teams, budget, roster, categories and my team', () => {
+  const r = leagueFromYahoo(parseLeague(fixture('league')));
+  assert.deepEqual(r.league, { teams: 3, budget: 250, rosterSize: 13, minGames: YAHOO_DEFAULTS.minGames, categories: ['fg', 'ft', 'tpm', 'pts', 'reb', 'ast', 'stl', 'blk'] });
+  assert.deepEqual(r.teamNames, ["Gurn's Grinders", 'Dunk Tank', 'Brick City']);
+  assert.equal(r.myTeam, 0);
+  assert.equal(r.teamIndex['466.l.12345.t.2'], 1);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /DD/);
+});
+
+test('a missing budget, snake draft or points league is warned about', () => {
+  const y = { ...parseLeague(fixture('league')), budget: null, isAuction: false, scoring: 'point', unsupported: [] };
+  const r = leagueFromYahoo(y, { ...YAHOO_DEFAULTS, budget: 180 });
+  assert.equal(r.league.budget, 180, 'keeps the budget already entered');
+  assert.equal(r.warnings.length, 3);
+});
+
+test('valuing with the league’s categories leaves the others out', () => {
+  const data = JSON.parse(readFileSync(new URL('../site/data/players.json', import.meta.url), 'utf8'));
+  const eight = CATEGORIES.filter((c) => c.key !== 'tov');
+  const v = valuePlayers(data.players, YAHOO_DEFAULTS, { categories: eight });
+  assert.deepEqual(Object.keys(v[0].z), eight.map((c) => c.key));
+  assert.ok(Math.abs(v.reduce((a, p) => a + p.value, 0) - 2400) < 1e-6);
+});
+
+// ---------- session cookie ----------
+test('sealed sessions round-trip and reject tampering or the wrong key', () => {
+  const token = seal({ at: 'a', rt: 'r', exp: 1 }, SECRET);
+  assert.deepEqual(unseal(token, SECRET), { at: 'a', rt: 'r', exp: 1 });
+  const bad = token.slice(0, -2) + (token.endsWith('A') ? 'BB' : 'AA');
+  assert.equal(unseal(bad, SECRET), null);
+  assert.equal(unseal(token, `${SECRET}-other`), null);
+  assert.equal(unseal('', SECRET), null);
+  assert.throws(() => seal({}, 'short'), /SESSION_SECRET/);
+});
+
+// ---------- handlers (fetch to Yahoo is stubbed) ----------
+const ENV = { YAHOO_CLIENT_ID: 'cid', YAHOO_CLIENT_SECRET: 'csecret', YAHOO_REDIRECT_URI: 'https://app.example/api/auth/callback', SESSION_SECRET: SECRET };
+let realFetch;
+beforeEach(() => { Object.assign(process.env, ENV); realFetch = globalThis.fetch; });
+afterEach(() => { for (const k of Object.keys(ENV)) delete process.env[k]; globalThis.fetch = realFetch; });
+
+const setCookies = (res) => res.headers.getSetCookie();
+
+test('login redirects to Yahoo with a state that is also set as a cookie', async () => {
+  const { GET } = await import('../api/auth/login.js');
+  const res = GET();
+  const to = new URL(res.headers.get('location'));
+  assert.equal(to.origin + to.pathname, 'https://api.login.yahoo.com/oauth2/request_auth');
+  assert.equal(to.searchParams.get('client_id'), 'cid');
+  assert.equal(to.searchParams.get('redirect_uri'), ENV.YAHOO_REDIRECT_URI);
+  assert.equal(to.searchParams.get('scope'), 'fspt-r', 'asks for read-only Fantasy Sports access');
+  const state = to.searchParams.get('state');
+  assert.ok(setCookies(res).some((c) => c.startsWith(`${STATE_COOKIE}=${state};`) && /HttpOnly/.test(c) && /Secure/.test(c)));
+});
+
+test('callback refuses a missing or mismatched state', async () => {
+  const { GET } = await import('../api/auth/callback.js');
+  const req = new Request('https://app.example/api/auth/callback?code=c&state=evil', { headers: { cookie: `${STATE_COOKIE}=good` } });
+  const res = await GET(req);
+  assert.equal(res.headers.get('location'), '/?yahoo=bad_state');
+  assert.ok(!setCookies(res).some((c) => c.startsWith(`${SESSION_COOKIE}=`) && !/Max-Age=0/.test(c)));
+});
+
+test('callback passes on why Yahoo refused', async () => {
+  const { GET } = await import('../api/auth/callback.js');
+  const at = (q) => GET(new Request(`https://app.example/api/auth/callback?${q}`)).then((r) => r.headers.get('location'));
+  assert.equal(await at('error=access_denied'), '/?yahoo=denied&reason=access_denied');
+  assert.equal(await at('error=invalid_scope'), '/?yahoo=refused&reason=invalid_scope');
+});
+
+test('callback swaps the code for tokens and seals them into the session cookie', async () => {
+  const { GET } = await import('../api/auth/callback.js');
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, 'https://api.login.yahoo.com/oauth2/get_token');
+    assert.equal(init.headers.Authorization, `Basic ${Buffer.from('cid:csecret').toString('base64')}`);
+    assert.equal(new URLSearchParams(init.body).get('code'), 'c');
+    return Response.json({ access_token: 'yahoo-access-token-plaintext', refresh_token: 'RT', expires_in: 3600 });
+  };
+  const req = new Request('https://app.example/api/auth/callback?code=c&state=s1', { headers: { cookie: `${STATE_COOKIE}=s1` } });
+  const res = await GET(req);
+  assert.equal(res.headers.get('location'), '/?yahoo=connected');
+  const sessionSet = setCookies(res).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  const sealed = decodeURIComponent(sessionSet.split(';')[0].split('=')[1]);
+  const tokens = unseal(sealed, SECRET);
+  assert.deepEqual([tokens.at, tokens.rt], ['yahoo-access-token-plaintext', 'RT']);
+  assert.ok(!sessionSet.includes('yahoo-access-token'), 'tokens are not readable in the cookie');
+});
+
+test('API calls without a session return 401, and refresh an expiring token', async () => {
+  const { GET } = await import('../api/yahoo/leagues.js');
+  assert.equal((await GET(new Request('https://app.example/api/yahoo/leagues'))).status, 401);
+
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('get_token')) return Response.json({ access_token: 'AT2', expires_in: 3600 });
+    return Response.json(fixture('leagues'));
+  };
+  const expiring = seal({ at: 'AT1', rt: 'RT', exp: Date.now() + 1000 }, SECRET);
+  const res = await GET(new Request('https://app.example/api/yahoo/leagues', { headers: { cookie: `${SESSION_COOKIE}=${expiring}` } }));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).leagues.length, 2);
+  assert.match(calls[0], /get_token/);
+  assert.match(calls[1], /games;game_codes=nba\/leagues\?format=json$/);
+  const refreshed = unseal(decodeURIComponent(setCookies(res)[0].split(';')[0].split('=')[1]), SECRET);
+  assert.deepEqual([refreshed.at, refreshed.rt], ['AT2', 'RT'], 'keeps the refresh token when Yahoo sends no new one');
+});
+
+test('a 403 from Yahoo clears the session so the next import signs in afresh', async () => {
+  const { GET } = await import('../api/yahoo/leagues.js');
+  globalThis.fetch = async () => new Response('<error><description>Forbidden</description></error>', { status: 403 });
+  const live = seal({ at: 'AT', rt: 'RT', exp: Date.now() + 3600_000 }, SECRET);
+  const res = await GET(new Request('https://app.example/api/yahoo/leagues', { headers: { cookie: `${SESSION_COOKIE}=${live}` } }));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, 'no_fantasy_access');
+  assert.ok(setCookies(res).some((c) => c.startsWith(`${SESSION_COOKIE}=;`) && /Max-Age=0/.test(c)));
+});
+
+test('without server configuration the API says so rather than failing', async () => {
+  for (const k of Object.keys(ENV)) delete process.env[k];
+  const { GET } = await import('../api/yahoo/leagues.js');
+  const res = await GET(new Request('https://app.example/api/yahoo/leagues'));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, 'not_configured');
+});
+
+// ---------- staying within the Yahoo agreement (ADR 0014) ----------
+test('rate limits: backoff doubles, is capped, and honours Retry-After', async () => {
+  const { backoffMs } = await import('../server/yahoo.js');
+  const cfg = { baseMs: 500, maxMs: 4000 };
+  const mid = () => 1; // no jitter: the top of the range
+  assert.equal(backoffMs(0, null, cfg, mid), 500);
+  assert.equal(backoffMs(2, null, cfg, mid), 2000);
+  assert.equal(backoffMs(5, null, cfg, mid), 4000);
+  assert.equal(backoffMs(0, '2', cfg, mid), 2000);
+  assert.equal(backoffMs(0, '60', cfg, mid), 4000, 'a long Retry-After is capped; the user is told to retry instead');
+});
+
+test('a 429 from Yahoo is retried, then reported as rate_limited', async () => {
+  const { api } = await import('../server/yahoo.js');
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response('', { status: 429 }); };
+  const waits = [];
+  await assert.rejects(api({ at: 'AT' }, 'league/1.l.2', { retry: { tries: 2, baseMs: 1, maxMs: 1 }, wait: async (ms) => { waits.push(ms); } }), (err) => err.status === 429);
+  assert.equal(calls, 3, 'first try plus two retries');
+  assert.equal(waits.length, 2);
+
+  calls = 0;
+  globalThis.fetch = async () => (++calls === 1 ? new Response('', { status: 503 }) : Response.json({ ok: true }));
+  assert.deepEqual(await api({ at: 'AT' }, 'x', { wait: async () => {} }), { ok: true });
+  assert.equal(calls, 2);
+});
+
+test('every Yahoo response is marked no-store, so nothing caches Yahoo data', async () => {
+  const { GET } = await import('../api/yahoo/league.js');
+  globalThis.fetch = async () => Response.json(fixture('league'));
+  const live = seal({ at: 'AT', rt: 'RT', exp: Date.now() + 3600_000 }, SECRET);
+  const res = await GET(new Request('https://app.example/api/yahoo/league?key=466.l.12345', { headers: { cookie: `${SESSION_COOKIE}=${live}` } }));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal((await GET(new Request('https://app.example/api/yahoo/league?key=../../evil', { headers: { cookie: `${SESSION_COOKIE}=${live}` } }))).status, 400);
+});
+
+test('no draft-results endpoint ships: live sync waits for Yahoo to approve that data', () => {
+  assert.throws(() => readFileSync(new URL('../api/yahoo/draft.js', import.meta.url)), { code: 'ENOENT' });
+});
+

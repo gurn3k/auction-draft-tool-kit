@@ -20,8 +20,8 @@ In a Yahoo fantasy basketball salary cap (auction) draft, each team gets a budge
 5. **Room awareness.** Every team's money left, open spots and max bid, so I can see who can still afford a player.
 6. **My team.** My roster, money left and category strength (the sum of my players' z-scores), to show what to target or punt.
 7. **Data.** It ships with licensed 2025-26 per-game stats and 2026-27 rosters ([ADR 0007](docs/adr/0007-licensed-player-data.md)), with the upload path from [ADR 0003](docs/adr/0003-player-data.md). The user can upload a projections CSV instead. A player missing from the data can still be logged by name, so the budget maths stays right. Rookies are valued from their draft slot ([ADR 0012](docs/adr/0012-rookie-values.md)).
-8. **Yahoo import and live sync**: built, then parked until Yahoo approves Fantasy API access ([ADR 0005](docs/adr/0005-yahoo-sign-in.md), kept on a private branch).
-9. **Survives a refresh.** League settings and picks are saved in the browser (localStorage). It has no account and no server.
+8. **Yahoo import**: Connect Yahoo fills in a league's budget, roster spots and categories, under Yahoo's API agreement ([ADR 0014](docs/adr/0014-yahoo-import-under-the-agreement.md)). Live sync waits on Yahoo approving draft results ([ADR 0005](docs/adr/0005-yahoo-sign-in.md)).
+9. **Survives a refresh.** League settings and picks are saved in the browser (localStorage). Settings imported from Yahoo are the exception: they're never saved. It has no account and no database.
 10. **My values** (added 2026-10-19). Type my own price for any player; everyone else re-prices around it and the totals still add up ([ADR 0011](docs/adr/0011-my-values.md)).
 
 ## Success criteria

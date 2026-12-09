@@ -337,6 +337,27 @@ table.teams { width: 100%; border-collapse: collapse; font-size: 14px; }
 .teams tr.mine td input { font-weight: 700; }
 
 /* Footer */
+/* Yahoo league import (ADR 0005, 0014) */
+.yahoo { grid-column: 1 / -1; display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; border-top: 2px solid var(--line); padding-top: 14px; }
+.yahoo-main { min-width: 0; flex: 1 1 320px; }
+.yahoo-title { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.yahoo-status { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
+.yahoo-status.ok { color: var(--ink); }
+.yahoo-status.error { color: var(--down); }
+.yahoo-warnings { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--home-ink); }
+.yahoo-warnings:empty { display: none; }
+.yahoo-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.picker { border: 2px solid var(--edge); border-radius: 0; background: var(--panel); color: var(--ink); padding: 22px; width: min(440px, calc(100vw - 32px)); }
+.picker::backdrop { background: rgb(0 0 0 / 0.6); }
+.picker h2 { font-size: 15px; }
+.picker > .hint { margin: 6px 0 14px; font-size: 13px; }
+.league-options { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+label.league-option { flex-direction: row; align-items: flex-start; gap: 10px; padding: 12px; border: 2px solid var(--line); font-weight: 400; color: var(--ink); cursor: pointer; }
+label.league-option:has(input:checked) { border-color: var(--amber); background: var(--home); }
+label.league-option input { margin-top: 3px; }
+label.league-option > span { display: flex; flex-direction: column; gap: 2px; }
+.picker-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
 .colophon { background: var(--deep); border-top: 2px solid var(--seam); }
 .colophon-inner { padding: 18px 24px 22px; }
 .fine { margin: 0 0 6px; font-size: 13px; color: var(--ink-3); max-width: 110ch; }

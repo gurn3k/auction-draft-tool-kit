@@ -1,12 +1,12 @@
 // A deploy from this folder uploads only what the hosted app needs: the page
-// files (site/) and the config that serves them. Everything else in the repo
+// files (site/), the Yahoo sign-in functions (api/, server/) and the config. Everything else in the repo
 // stays on this machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const root = new URL('..', import.meta.url);
-const DEPLOYED = new Set(['site', 'vercel.json', 'package.json', 'package-lock.json', '.vercelignore']);
+const DEPLOYED = new Set(['site', 'api', 'server', 'vercel.json', 'package.json', 'package-lock.json', '.vercelignore']);
 // Not part of the repo's own files, or never uploaded by the host.
 const NOT_IN_REPO = new Set(['.git', 'node_modules', '.vercel', '.env', '.env.local', '.gitignore']);
 

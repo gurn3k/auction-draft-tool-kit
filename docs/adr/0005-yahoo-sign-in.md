@@ -1,6 +1,6 @@
 # 0005: Yahoo sign-in, league import and live draft sync
 
-Status: built, then parked 2026-10-19 while waiting for Yahoo's Fantasy API approval (see Verification). The code is kept on a private branch until then. `main` ships without sign-in, so the public app never shows a button that can't work yet. Supersedes the "Yahoo sign-in: out of scope" note in [0001](0001-web-app-first.md).
+Status: built, then parked 2026-10-19 while waiting for Yahoo's Fantasy API approval (see Verification). **Update 2026-12-09:** Yahoo approved access for league settings; the import shipped under [0014](0014-yahoo-import-under-the-agreement.md). Live draft sync stays parked until Yahoo approves draft results. The code is kept on a private branch until then. `main` ships without sign-in, so the public app never shows a button that can't work yet. Supersedes the "Yahoo sign-in: out of scope" note in [0001](0001-web-app-first.md).
 
 ## Decision
 

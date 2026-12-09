@@ -6,8 +6,13 @@ import { projectionsFromCsv } from './lib/csv.js';
 import { fitDrivers, fitFactor, fitStrength, needWeights, worthToYou } from './lib/fit.js';
 import { findPlayer } from './lib/match.js';
 import { customId } from './lib/names.js';
+import { leagueFromYahoo } from './lib/yahoo.js';
 
 const STORE = 'cap-drafter:v1';
+// Picks logged while a Yahoo league is connected. They're the user's own entries
+// (player, price, team number), kept so a refresh mid-draft doesn't lose them.
+// The league they belong to comes from Yahoo, so it isn't saved (ADR 0014).
+const YAHOO_PICKS = 'cap-drafter:yahoo-picks';
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, ...kids) {
@@ -40,7 +45,15 @@ const state = {
   showDrafted: false,
   tab: 'me',
   selected: null,
+  // A connected Yahoo league, held in memory only: { key, name, warnings } (ADR 0014).
+  yahoo: null,
 };
+// The user's own setup from before a Yahoo import. It's what gets saved while a
+// Yahoo league is on screen, and what Disconnect puts back.
+let preYahoo = null;
+// Picks saved from a Yahoo session before the page reloaded, waiting for the
+// user to connect that league again.
+let pendingYahooPicks = null;
 let bundled = { players: [], season: '', source: '' };
 let rookieHistory = null; // past rookie seasons, for draft-slot estimates (ADR 0012)
 let valued = [];
@@ -49,14 +62,31 @@ let valuedKey = '';
 // ---------- persistence (a per-browser convenience; the app works without it) ----------
 function save() {
   try {
-    const { league, draft, source, csv, myValues, sort, fit, showDrafted, tab } = state;
+    const { source, csv, myValues, sort, fit, showDrafted, tab } = state;
+    // Nothing imported from Yahoo is written: while a Yahoo league is on screen,
+    // the user's own setup is saved instead, plus their picks on their own.
+    const { league, draft } = state.yahoo ? preYahoo : state;
     localStorage.setItem(STORE, JSON.stringify({ league, draft, source, csv, myValues, sort, fit, showDrafted, tab, minGames15: true }));
+    if (state.yahoo) {
+      localStorage.setItem(YAHOO_PICKS, JSON.stringify({ picks: state.draft.picks.map(({ playerId, name, price, team }) => ({ playerId, name, price, team })) }));
+    }
   } catch { /* storage full or blocked: keep going in memory */ }
 }
+function loadYahooPicks() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(YAHOO_PICKS) || 'null');
+    const ok = Array.isArray(saved?.picks) && saved.picks.length
+      && saved.picks.every((p) => typeof p?.playerId === 'string' && Number.isInteger(p.price) && p.price >= 1 && Number.isInteger(p.team) && p.team >= 0);
+    pendingYahooPicks = ok ? saved.picks : null;
+    if (!ok) localStorage.removeItem(YAHOO_PICKS);
+  } catch { pendingYahooPicks = null; }
+}
+const forgetYahooPicks = () => { pendingYahooPicks = null; try { localStorage.removeItem(YAHOO_PICKS); } catch { /* blocked */ } };
 // Another tab saved (say, picks logged there): take its state so neither tab
 // overwrites the other's picks with a stale copy.
 window.addEventListener('storage', (e) => {
-  if (e.key !== STORE || !e.newValue) return;
+  // A tab with a Yahoo league on screen keeps its own (unsaved) league.
+  if (e.key !== STORE || !e.newValue || state.yahoo) return;
   if (!load()) logMsg(UNREADABLE_MSG, 'error');
   fillSetup();
   render();
@@ -927,6 +957,7 @@ function render() {
   renderMe(d);
   renderTeams(d);
   renderPicks();
+  renderYahoo();
   setupSummary();
   selectTab(state.tab);
   save();
@@ -966,6 +997,152 @@ $('search').addEventListener('keydown', (e) => {
 });
 $('show-drafted').addEventListener('change', (e) => { state.showDrafted = e.target.checked; render(); });
 
+// ---------- Yahoo: import a league's settings (ADR 0005, 0014) ----------
+// Yahoo has approved reading league settings, not draft results, so there is no
+// live sync yet: picks are still logged by hand. Yahoo's data is held in this
+// page only, never saved, and the footer credits Yahoo while it's shown.
+async function getJson(url, init) {
+  const res = await fetch(url, { credentials: 'same-origin', ...init });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.message || body.error || `HTTP ${res.status}`);
+    err.code = body.error;
+    throw err;
+  }
+  return body;
+}
+
+function yahooMsg(text, kind = '') {
+  const m = $('yahoo-status');
+  m.textContent = text;
+  m.className = `yahoo-status ${kind}`;
+}
+
+async function startYahooImport() {
+  yahooMsg('Checking your Yahoo sign-in…');
+  let s;
+  try {
+    s = await getJson('/api/yahoo/session');
+  } catch {
+    return yahooMsg('Connecting Yahoo needs the hosted app; it isn’t available on this local preview.', 'error');
+  }
+  if (!s.configured) return yahooMsg('Yahoo sign-in isn’t set up on this server yet.', 'error');
+  if (!s.signedIn) {
+    location.href = '/api/auth/login';
+    return;
+  }
+  await chooseLeague();
+}
+
+async function chooseLeague() {
+  yahooMsg('Loading your Yahoo leagues…');
+  let leagues;
+  try {
+    ({ leagues } = await getJson('/api/yahoo/leagues'));
+  } catch (err) {
+    return yahooFailed(err);
+  }
+  if (!leagues.length) return yahooMsg('No NBA leagues found on your Yahoo account for this season.', 'error');
+  if (leagues.length === 1) return importLeague(leagues[0].key);
+  yahooMsg(`You're in ${leagues.length} leagues. Pick one to import.`);
+  const status = { predraft: 'Draft not started', draft: 'Drafting now', postdraft: 'Draft done' };
+  // Leagues drafting now come first, then those still to draft.
+  const order = { draft: 0, predraft: 1, postdraft: 2 };
+  const sorted = [...leagues].sort((a, b) => (order[a.draftStatus] ?? 3) - (order[b.draftStatus] ?? 3));
+  $('league-options').replaceChildren(...sorted.map((l, i) => el('label', { class: 'league-option' },
+    el('input', { type: 'radio', name: 'league-choice', value: l.key, checked: i === 0 }),
+    el('span', {}, el('b', {}, l.name), el('span', { class: 'hint' },
+      [`${l.teams} teams`, l.scoring === 'point' || l.scoring === 'headpoint' ? 'points' : 'categories', status[l.draftStatus]].filter(Boolean).join(' · '))))));
+  $('league-picker').showModal();
+}
+
+$('league-import').addEventListener('click', () => {
+  const choice = document.querySelector('input[name="league-choice"]:checked');
+  $('league-picker').close();
+  if (choice) importLeague(choice.value);
+});
+$('league-cancel').addEventListener('click', () => { $('league-picker').close(); yahooMsg('Import cancelled.'); });
+
+async function importLeague(key) {
+  yahooMsg('Importing league settings…');
+  let league;
+  try {
+    ({ league } = await getJson(`/api/yahoo/league?key=${encodeURIComponent(key)}`));
+  } catch (err) {
+    return yahooFailed(err);
+  }
+  const r = leagueFromYahoo(league, state.league);
+  const same = state.yahoo?.key === league.key;
+  if (!state.yahoo) preYahoo = { league: state.league, draft: state.draft };
+  const keep = same ? state.draft.picks.filter((p) => p.team < r.league.teams) : [];
+  state.league = r.league;
+  state.draft = { ...newDraft(r.league, r.myTeam), picks: keep };
+  state.draft.teams = r.teamNames.map((name, i) => ({ name: i === r.myTeam ? `${name} (me)` : name }));
+  // Picks logged before a refresh come back once the user confirms it's that league.
+  const pending = pendingYahooPicks?.filter((p) => p.team < r.league.teams) ?? [];
+  if (!same && pending.length && confirm(`Restore the ${pending.length} pick${pending.length > 1 ? 's' : ''} you logged in “${league.name}” before the page reloaded?`)) {
+    state.draft.picks = pending;
+  }
+  pendingYahooPicks = null;
+  state.yahoo = { key: league.key, name: league.name, warnings: r.warnings };
+  fillSetup();
+  render();
+  yahooMsg(`Imported “${league.name}”: ${r.league.teams} teams, ${money(r.league.budget)} each, ${r.league.rosterSize} spots, ${r.league.categories.length} categories. Every price is now set for this league.`, 'ok');
+}
+
+function yahooFailed(err) {
+  const messages = {
+    no_fantasy_access: 'Yahoo signed you in, but Cap Drafter’s access to fantasy leagues isn’t switched on yet. Set up your league by hand above for now.',
+    not_signed_in: 'Your Yahoo sign-in has expired. Connect Yahoo again.',
+    rate_limited: 'Yahoo is busy right now. Try again in a minute.',
+  };
+  yahooMsg(messages[err.code] ?? `Yahoo didn't answer: ${err.message}`, 'error');
+}
+
+$('yahoo-import').addEventListener('click', startYahooImport);
+$('yahoo-disconnect').addEventListener('click', async () => {
+  const logged = state.draft.picks.length;
+  if (logged && !confirm(`Disconnecting puts your own setup back. The ${logged} pick${logged > 1 ? 's' : ''} logged with the Yahoo league will be cleared. Continue?`)) return;
+  ({ league: state.league, draft: state.draft } = preYahoo);
+  state.yahoo = null;
+  preYahoo = null;
+  forgetYahooPicks();
+  fillSetup();
+  render();
+  yahooMsg('Disconnected from Yahoo. Your own setup is back.');
+  try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch { /* offline: forgotten here anyway */ }
+});
+
+function renderYahoo() {
+  const y = state.yahoo;
+  $('yahoo-import').textContent = y ? 'Import another league' : 'Connect Yahoo';
+  $('yahoo-import').className = y ? 'quiet' : 'primary';
+  $('yahoo-disconnect').hidden = !y;
+  $('yahoo-warnings').replaceChildren(...(y?.warnings ?? []).map((w) => el('li', {}, w)));
+  // Yahoo's terms: credit Yahoo Fantasy in the footer wherever its data is shown.
+  $('yahoo-credit').hidden = !y;
+}
+
+// Sign-in comes back as /?yahoo=<status>. Act on it once, then tidy the URL.
+async function handleYahooReturn() {
+  const params = new URLSearchParams(location.search);
+  const status = params.get('yahoo');
+  const reason = params.get('reason');
+  if (!status) return false;
+  history.replaceState(null, '', location.pathname);
+  $('setup').open = true;
+  const messages = {
+    denied: 'Yahoo sign-in was cancelled.',
+    bad_state: 'That sign-in link had expired. Try Connect Yahoo again.',
+    failed: 'Yahoo sign-in failed. Try again in a moment.',
+    not_configured: 'Yahoo sign-in isn’t set up on this server yet.',
+    refused: `Yahoo refused the sign-in${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}.`,
+  };
+  if (status === 'connected') await chooseLeague();
+  else yahooMsg(messages[status] ?? 'Yahoo sign-in didn’t complete.', 'error');
+  return true;
+}
+
 // ---------- boot ----------
 if (!load()) logMsg(UNREADABLE_MSG, 'error');
 try {
@@ -984,7 +1161,13 @@ $('data-note').replaceChildren(
     : " Teams are where each player finished last season.");
 $('show-drafted').checked = state.showDrafted;
 if (state.draft.picks.length) $('setup').open = false;
+loadYahooPicks();
+if (pendingYahooPicks) {
+  $('setup').open = true;
+  yahooMsg(`You were drafting with a Yahoo league. Yahoo’s data isn’t saved between visits, so connect again: your ${pendingYahooPicks.length} logged pick${pendingYahooPicks.length > 1 ? 's' : ''} come back when you pick that league.`);
+}
 fillSetup();
 render();
-// Never interrupt a draft already under way.
-if (!state.draft.picks.length) welcome();
+const returning = await handleYahooReturn();
+// Never interrupt a draft already under way, or a Yahoo sign-in.
+if (!state.draft.picks.length && !returning && !pendingYahooPicks) welcome();

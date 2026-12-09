@@ -328,3 +328,59 @@ test('a My value that Live has to move says so plainly, up or down', { skip }, a
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+// Yahoo import (ADR 0014): Yahoo's API is stubbed at the network layer. Settings
+// come from Yahoo, picks are logged by hand, and nothing from Yahoo is saved.
+test('Connect Yahoo imports a league in memory, saves only the user’s own data, and credits Yahoo', { skip }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const { parseLeague, parseLeagues } = await import('../server/yahoo-parse.js');
+  const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/yahoo/${n}.json`, import.meta.url), 'utf8'));
+  const league = parseLeague(fx('league'));
+  const leagues = parseLeagues(fx('leagues'));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('cap-drafter:help-seen', '1'));
+  await context.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: true, signedIn: true } }));
+  await context.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: { leagues } }));
+  await context.route('**/api/yahoo/league?*', (r) => r.fulfill({ json: { league } }));
+  const page = await context.newPage();
+  page.on('dialog', (d) => d.accept());
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(base);
+  await page.waitForSelector('#players-body tr');
+  assert.equal(await page.isHidden('#yahoo-credit'), true, 'no credit line before any Yahoo data is shown');
+
+  await page.click('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  await page.click('#league-import');
+  await page.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  assert.equal(await page.inputValue('[name=budget]'), '250');
+  assert.equal(await page.inputValue('[name=teams]'), '3');
+  assert.equal(await page.isVisible('#yahoo-credit'), true);
+  assert.match(await page.textContent('#yahoo-credit'), /Fantasy data provided by Yahoo Fantasy/);
+  assert.equal(await page.getAttribute('#yahoo-credit a', 'href'), 'https://sports.yahoo.com/fantasy/');
+
+  assert.match(await logPick(page, 'Nikola Jokic', 80, 1), /\$80/);
+  const stored = await page.evaluate(() => ({ main: localStorage.getItem('cap-drafter:v1'), picks: localStorage.getItem('cap-drafter:yahoo-picks') }));
+  const main = JSON.parse(stored.main);
+  assert.equal(main.league.budget, 200, 'the saved setup is the user’s own, not Yahoo’s');
+  assert.ok(!/Grinders|Dunk Tank|Brick City|Office Auction|466\.l\./.test(stored.main + stored.picks), 'no Yahoo team or league data in storage');
+  assert.deepEqual(JSON.parse(stored.picks).picks.map((p) => [p.name, p.price, p.team]), [['Nikola Jokic', 80, 1]]);
+
+  // A refresh: Yahoo's settings are gone until the user connects again, then the pick comes back.
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  assert.equal(await page.inputValue('[name=budget]'), '200');
+  assert.match(await page.textContent('#yahoo-status'), /connect again: your 1 logged pick/);
+  await page.click('#yahoo-import');
+  await page.click('#league-import');
+  await page.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#sold-strip > *').length), 2, 'the pick is restored');
+
+  await page.click('#yahoo-disconnect');
+  assert.equal(await page.inputValue('[name=budget]'), '200');
+  assert.equal(await page.isHidden('#yahoo-credit'), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('cap-drafter:yahoo-picks')), null);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
