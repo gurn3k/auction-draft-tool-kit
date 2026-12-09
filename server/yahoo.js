@@ -54,9 +54,10 @@ export async function session(request, cfg) {
   }
 }
 
-// Yahoo rate-limits the API (agreement §2.c.v). A 429 or 503 is retried a few
-// times with exponential backoff and jitter, honouring Retry-After when sent.
-// Worst case: 2 waits of at most 2 seconds each.
+// Yahoo rate-limits the API (agreement §2.c.v). A 429, 503 or 999 (Yahoo's own
+// throttling code) is retried a few times with exponential backoff and jitter.
+// A Retry-After longer than we can wait stops the retries and is passed on to
+// the user, rather than ignored. Worst case: 2 waits of at most 2 seconds each.
 // Kept short: the waits must fit well inside a serverless function's time limit.
 export const RETRY = { tries: 2, baseMs: 500, maxMs: 2000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,14 +70,21 @@ export function backoffMs(attempt, retryAfter, { baseMs, maxMs } = RETRY, rand =
 
 export async function api(tokens, path, { retry = RETRY, wait = sleep } = {}) {
   const sep = path.includes('?') ? '&' : '?';
+  const throttled = (status) => status === 429 || status === 503 || status === 999;
   let res;
+  let asked = null; // seconds Yahoo asked us to wait, when longer than we can
   for (let attempt = 0; ; attempt++) {
     res = await fetch(`${API}/${path}${sep}format=json`, { headers: { Authorization: `Bearer ${tokens.at}` } });
-    if ((res.status !== 429 && res.status !== 503) || attempt >= retry.tries) break;
+    if (!throttled(res.status) || attempt >= retry.tries) break;
+    const after = Number(res.headers.get('retry-after'));
+    if (res.headers.get('retry-after') && Number.isFinite(after) && after * 1000 > retry.maxMs) {
+      asked = Math.ceil(after);
+      break;
+    }
     await wait(backoffMs(attempt, res.headers.get('retry-after'), retry));
   }
-  if (res.status === 429) {
-    const err = new Error('Yahoo is busy right now. Try the import again in a minute.');
+  if (res.status === 429 || res.status === 999) {
+    const err = new Error(asked ? `Yahoo is busy right now and asked us to wait ${asked} seconds. Try again then.` : 'Yahoo is busy right now. Try the import again in a minute.');
     err.status = 429;
     throw err;
   }
@@ -100,20 +108,25 @@ export function withYahoo(handler) {
     } catch (err) {
       return json({ error: 'not_configured', message: err.message }, { status: 503 });
     }
+    let refreshed = null;
     try {
       const { tokens, setCookie } = await session(request, cfg);
+      refreshed = setCookie;
       const data = await handler({ request, tokens, url: new URL(request.url) });
       return json(data, { headers: setCookie ? { 'Set-Cookie': setCookie } : {} });
     } catch (err) {
-      if (err instanceof NotSignedIn) return json({ error: 'not_signed_in' }, { status: 401 });
+      // A session Yahoo no longer accepts (revoked, expired, password changed) is
+      // forgotten, so the next Connect Yahoo goes back to Yahoo's sign-in page.
+      if (err instanceof NotSignedIn) return json({ error: 'not_signed_in' }, { status: 401, headers: { 'Set-Cookie': clearCookie(SESSION_COOKIE) } });
       // Forget a token that can't read fantasy data, so the next import signs in afresh.
       if (err instanceof NoFantasyAccess) {
         return json({ error: 'no_fantasy_access' }, { status: 403, headers: { 'Set-Cookie': clearCookie(SESSION_COOKIE) } });
       }
-      if (err.status === 400) return json({ error: 'bad_request', message: err.message }, { status: 400 });
-      if (err.status === 429) return json({ error: 'rate_limited', message: err.message }, { status: 429 });
+      const keep = refreshed ? { 'Set-Cookie': refreshed } : {}; // don't lose a token refreshed before the error
+      if (err.status === 400) return json({ error: 'bad_request', message: err.message }, { status: 400, headers: keep });
+      if (err.status === 429) return json({ error: 'rate_limited', message: err.message }, { status: 429, headers: keep });
       console.error(err);
-      return json({ error: 'yahoo_error', message: err.message }, { status: 502 });
+      return json({ error: 'yahoo_error', message: err.message }, { status: 502, headers: keep });
     }
   };
 }

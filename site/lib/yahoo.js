@@ -20,7 +20,8 @@ export function leagueFromYahoo(y, current = YAHOO_DEFAULTS) {
   if (!y.budget) warnings.push('Yahoo didn’t report the salary cap budget. Check “Budget per team” matches your commissioner’s setting.');
 
   const teams = y.teams.length || y.numTeams;
-  const myTeam = Math.max(0, y.teams.findIndex((t) => t.mine));
+  const mine = y.teams.findIndex((t) => t.mine);
+  const myTeam = Math.max(0, mine);
   const league = {
     teams,
     budget: y.budget || current.budget || YAHOO_DEFAULTS.budget,
@@ -33,7 +34,9 @@ export function leagueFromYahoo(y, current = YAHOO_DEFAULTS) {
     // A league the app can't price (say 30 teams, or a budget under $1 a spot)
     // is refused with the reason, rather than imported and left to break the board.
     problem: leagueProblem(league),
-    teamNames: y.teams.map((t) => t.name),
+    // One name per seat, even when Yahoo lists no teams or leaves a name out.
+    teamNames: Array.from({ length: Number.isInteger(teams) && teams > 0 ? teams : 0 }, (_, i) => y.teams[i]?.name || `Team ${i + 1}`),
+    ownsTeam: mine >= 0,
     teamIndex: Object.fromEntries(y.teams.map((t, i) => [t.key, i])),
     myTeam,
     warnings,

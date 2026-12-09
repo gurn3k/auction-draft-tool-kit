@@ -45,15 +45,15 @@ const state = {
   showDrafted: false,
   tab: 'me',
   selected: null,
-  // A connected Yahoo league, held in memory only: { key, name, warnings } (ADR 0014).
+  // A connected Yahoo league, held in memory only: { key, name, warnings, imported } (ADR 0014).
   yahoo: null,
 };
-// The user's own setup from before a Yahoo import. It's what gets saved while a
-// Yahoo league is on screen, and what Disconnect puts back.
-let preYahoo = null;
-// Picks saved from a Yahoo session before the page reloaded, waiting for the
-// user to connect that league again.
+// Saved from a Yahoo session before the page reloaded, waiting for the user to
+// connect that league again: { picks, edits }. Both are the user's own entries.
 let pendingYahooPicks = null;
+// Yahoo data is on screen (the league picker, or a message naming a league), so
+// the footer must credit Yahoo Fantasy even before a league is imported.
+let yahooOnScreen = false;
 let bundled = { players: [], season: '', source: '' };
 let rookieHistory = null; // past rookie seasons, for draft-slot estimates (ADR 0012)
 let valued = [];
@@ -63,13 +63,20 @@ let valuedKey = '';
 function save() {
   try {
     const { source, csv, myValues, sort, fit, showDrafted, tab } = state;
-    // Nothing imported from Yahoo is written: while a Yahoo league is on screen,
-    // the user's own setup is saved instead, plus their picks on their own.
-    const { league, draft } = state.yahoo ? preYahoo : state;
-    localStorage.setItem(STORE, JSON.stringify({ league, draft, source, csv, myValues, sort, fit, showDrafted, tab, minGames15: true }));
-    if (state.yahoo) {
-      localStorage.setItem(YAHOO_PICKS, JSON.stringify({ picks: state.draft.picks.map(({ playerId, name, price, team }) => ({ playerId, name, price, team })) }));
+    if (!state.yahoo) {
+      const { league, draft } = state;
+      localStorage.setItem(STORE, JSON.stringify({ league, draft, source, csv, myValues, sort, fit, showDrafted, tab, minGames15: true }));
+      return;
     }
+    // Nothing imported from Yahoo is written. The user's own setup and draft stay
+    // exactly as saved (another tab may be using them), and only their other
+    // preferences are updated. Their picks, and any setting they changed by hand
+    // since the import, are saved on their own.
+    const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
+    const own = saved && usableSave(saved, CATEGORIES.map((c) => c.key)) ? saved : { league: { ...YAHOO_DEFAULTS }, draft: newDraft(YAHOO_DEFAULTS), minGames15: true };
+    localStorage.setItem(STORE, JSON.stringify({ ...own, source, csv, myValues, sort, fit, showDrafted, tab }));
+    const edits = Object.fromEntries(Object.entries(state.league).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(state.yahoo.imported[k])));
+    localStorage.setItem(YAHOO_PICKS, JSON.stringify({ picks: state.draft.picks.map(({ playerId, name, price, team }) => ({ playerId, name, price, team })), edits }));
   } catch { /* storage full or blocked: keep going in memory */ }
 }
 function loadYahooPicks() {
@@ -77,7 +84,8 @@ function loadYahooPicks() {
     const saved = JSON.parse(localStorage.getItem(YAHOO_PICKS) || 'null');
     const ok = Array.isArray(saved?.picks) && saved.picks.length
       && saved.picks.every((p) => typeof p?.playerId === 'string' && Number.isInteger(p.price) && p.price >= 1 && Number.isInteger(p.team) && p.team >= 0);
-    pendingYahooPicks = ok ? saved.picks : null;
+    const edits = saved?.edits && typeof saved.edits === 'object' && !Array.isArray(saved.edits) ? saved.edits : {};
+    pendingYahooPicks = ok ? { picks: saved.picks, edits } : null;
     if (!ok) localStorage.removeItem(YAHOO_PICKS);
   } catch { pendingYahooPicks = null; }
 }
@@ -1012,10 +1020,13 @@ async function getJson(url, init) {
   return body;
 }
 
-function yahooMsg(text, kind = '') {
+// fromYahoo: the message shows Yahoo data (a league's name), so Yahoo is credited.
+function yahooMsg(text, kind = '', { fromYahoo = false } = {}) {
   const m = $('yahoo-status');
   m.textContent = text;
   m.className = `yahoo-status ${kind}`;
+  yahooOnScreen = fromYahoo;
+  renderYahoo();
 }
 
 async function startYahooImport() {
@@ -1053,6 +1064,8 @@ async function chooseLeague() {
     el('input', { type: 'radio', name: 'league-choice', value: l.key, checked: i === 0 }),
     el('span', {}, el('b', {}, l.name), el('span', { class: 'hint' },
       [`${l.teams} teams`, l.scoring === 'point' || l.scoring === 'headpoint' ? 'points' : 'categories', status[l.draftStatus]].filter(Boolean).join(' · '))))));
+  yahooOnScreen = true;
+  renderYahoo();
   $('league-picker').showModal();
 }
 
@@ -1062,6 +1075,7 @@ $('league-import').addEventListener('click', () => {
   if (choice) importLeague(choice.value);
 });
 $('league-cancel').addEventListener('click', () => { $('league-picker').close(); yahooMsg('Import cancelled.'); });
+$('league-picker').addEventListener('cancel', () => yahooMsg('Import cancelled.')); // Esc
 
 async function importLeague(key) {
   yahooMsg('Importing league settings…');
@@ -1072,39 +1086,48 @@ async function importLeague(key) {
     return yahooFailed(err);
   }
   const r = leagueFromYahoo(league, state.league);
-  if (r.problem) return yahooMsg(`“${league.name}” can’t be imported: ${r.problem.message}`, 'error');
+  if (r.problem) return yahooMsg(`“${league.name}” can’t be imported: ${r.problem.message}`, 'error', { fromYahoo: true });
   const same = state.yahoo?.key === league.key;
-  if (!state.yahoo) preYahoo = { league: state.league, draft: state.draft };
-  const keep = same ? state.draft.picks.filter((p) => p.team < r.league.teams) : [];
-  state.league = r.league;
-  state.draft = { ...newDraft(r.league, r.myTeam), picks: keep };
-  state.draft.teams = r.teamNames.map((name, i) => ({ name: i === r.myTeam ? `${name} (me)` : name }));
-  // Picks logged before a refresh come back once the user confirms it's that league.
-  // Each saved pick is replayed through the normal checks, so a pick that
-  // doesn't fit this league (a team it hasn't got, money it can't spend) is dropped.
-  const pending = pendingYahooPicks ?? [];
-  if (!same && pending.length && confirm(`Restore the ${pending.length} pick${pending.length > 1 ? 's' : ''} you logged before the page reloaded?`)) {
-    let restored = state.draft;
-    for (const p of pending) {
-      try { restored = addPick(restored, r.league, p); } catch { /* doesn't fit this league */ }
-    }
-    state.draft = restored;
-    const dropped = pending.length - restored.picks.length;
-    if (dropped) logMsg(`${dropped} saved pick${dropped > 1 ? 's' : ''} didn’t fit this league and ${dropped > 1 ? 'weren’t' : 'wasn’t'} restored.`, 'error');
+  // Switching to another Yahoo league starts a new draft: ask before clearing picks.
+  if (state.yahoo && !same && state.draft.picks.length
+    && !confirm(`Importing “${league.name}” starts a new draft and clears the ${state.draft.picks.length} pick${state.draft.picks.length > 1 ? 's' : ''} logged in “${state.yahoo.name}”. Continue?`)) {
+    return yahooMsg('Import cancelled. Your picks are unchanged.');
   }
+  // Picks to replay: this league's own (a re-import), or those saved before a
+  // refresh, once the user confirms it's that league. Settings the user changed
+  // by hand while connected (say, a budget Yahoo didn't report) come back too.
+  let picks = same ? state.draft.picks : [];
+  let edits = same ? Object.fromEntries(Object.entries(state.league).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(state.yahoo.imported[k]))) : {};
+  const pending = pendingYahooPicks;
+  if (!same && pending?.picks.length && confirm(`Restore the ${pending.picks.length} pick${pending.picks.length > 1 ? 's' : ''} you logged before the page reloaded?`)) {
+    picks = pending.picks;
+    edits = pending.edits;
+  }
+  const withEdits = { ...r.league, ...edits };
+  const usable = !leagueProblem(withEdits) && withEdits.teams === r.league.teams;
+  state.league = usable ? withEdits : r.league;
+  state.draft = newDraft(state.league, r.myTeam);
+  state.draft.teams = r.teamNames.map((name, i) => ({ name: r.ownsTeam && i === r.myTeam ? `${name} (me)` : name }));
+  // Each pick is replayed through the normal checks, so one that doesn't fit
+  // this league (a team it hasn't got, money it can't spend) is dropped and said so.
+  for (const p of picks) {
+    try { state.draft = addPick(state.draft, state.league, p); } catch { /* doesn't fit this league */ }
+  }
+  const dropped = picks.length - state.draft.picks.length;
+  if (dropped) logMsg(`${dropped} pick${dropped > 1 ? 's' : ''} didn’t fit this league and ${dropped > 1 ? 'weren’t' : 'wasn’t'} kept.`, 'error');
   pendingYahooPicks = null;
-  state.yahoo = { key: league.key, name: league.name, warnings: r.warnings };
+  state.yahoo = { key: league.key, name: league.name, warnings: r.warnings, imported: r.league };
   fillSetup();
   render();
-  yahooMsg(`Imported “${league.name}”: ${r.league.teams} teams, ${money(r.league.budget)} each, ${r.league.rosterSize} spots, ${r.league.categories.length} categories. Every price is now set for this league.`, 'ok');
+  yahooMsg(`Imported “${league.name}”: ${state.league.teams} teams, ${money(state.league.budget)} each, ${state.league.rosterSize} spots, ${state.league.categories.length} categories. Every price is now set for this league.`, 'ok', { fromYahoo: true });
 }
 
 function yahooFailed(err) {
   const messages = {
     no_fantasy_access: 'Yahoo signed you in, but Cap Drafter’s access to fantasy leagues isn’t switched on yet. Set up your league by hand above for now.',
     not_signed_in: 'Your Yahoo sign-in has expired. Connect Yahoo again.',
-    rate_limited: 'Yahoo is busy right now. Try again in a minute.',
   };
+  if (err.code === 'rate_limited') return yahooMsg(err.message || 'Yahoo is busy right now. Try again in a minute.', 'error');
   yahooMsg(messages[err.code] ?? `Yahoo didn't answer: ${err.message}`, 'error');
 }
 
@@ -1112,9 +1135,11 @@ $('yahoo-import').addEventListener('click', startYahooImport);
 $('yahoo-disconnect').addEventListener('click', async () => {
   const logged = state.draft.picks.length;
   if (logged && !confirm(`Disconnecting puts your own setup back. The ${logged} pick${logged > 1 ? 's' : ''} logged with the Yahoo league will be cleared. Continue?`)) return;
-  ({ league: state.league, draft: state.draft } = preYahoo);
+  // The user's own setup comes back as saved, including anything another tab changed.
   state.yahoo = null;
-  preYahoo = null;
+  state.league = { ...YAHOO_DEFAULTS };
+  state.draft = newDraft(YAHOO_DEFAULTS);
+  if (!load()) logMsg(UNREADABLE_MSG, 'error');
   forgetYahooPicks();
   fillSetup();
   render();
@@ -1129,7 +1154,7 @@ function renderYahoo() {
   $('yahoo-disconnect').hidden = !y;
   $('yahoo-warnings').replaceChildren(...(y?.warnings ?? []).map((w) => el('li', {}, w)));
   // Yahoo's terms: credit Yahoo Fantasy in the footer wherever its data is shown.
-  $('yahoo-credit').hidden = !y;
+  $('yahoo-credit').hidden = !y && !yahooOnScreen;
 }
 
 // Sign-in comes back as /?yahoo=<status>. Act on it once, then tidy the URL.
@@ -1173,7 +1198,7 @@ if (state.draft.picks.length) $('setup').open = false;
 loadYahooPicks();
 if (pendingYahooPicks) {
   $('setup').open = true;
-  yahooMsg(`You were drafting with a Yahoo league. Yahoo’s data isn’t saved between visits, so connect again: your ${pendingYahooPicks.length} logged pick${pendingYahooPicks.length > 1 ? 's' : ''} come back when you pick that league.`);
+  yahooMsg(`You were drafting with a Yahoo league. Yahoo’s data isn’t saved between visits, so connect again: your ${pendingYahooPicks.picks.length} logged pick${pendingYahooPicks.picks.length > 1 ? 's' : ''} come back when you pick that league.`);
 }
 fillSetup();
 render();

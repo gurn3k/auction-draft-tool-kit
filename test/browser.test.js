@@ -412,7 +412,7 @@ test('hostile Yahoo data: HTML in names stays text, and an unusable league is re
   await page.waitForFunction(() => /can’t be imported/.test(document.getElementById('yahoo-status').textContent));
   assert.match(await page.textContent('#yahoo-status'), /Teams must be a whole number from 2 to 20/);
   assert.equal(await page.inputValue('[name=teams]'), '12', 'the setup is untouched');
-  assert.equal(await page.isHidden('#yahoo-credit'), true);
+  assert.equal(await page.isVisible('#yahoo-credit'), true, 'the message names a Yahoo league, so Yahoo is credited');
 
   await page.click('#yahoo-import');
   await page.waitForSelector('#league-picker[open]');
@@ -422,5 +422,104 @@ test('hostile Yahoo data: HTML in names stays text, and an unusable league is re
   assert.equal(await page.evaluate(() => document.querySelectorAll('img[src="x"]').length), 0, 'no element was injected');
   assert.ok((await page.textContent('#yahoo-status')).includes(evil), 'the name shows as plain text');
   assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// ---------- independent review findings (2026-12-09) ----------
+async function yahooContext(leagueFor, { dialogs = 'accept' } = {}) {
+  const { readFileSync } = await import('node:fs');
+  const { parseLeague } = await import('../server/yahoo-parse.js');
+  const fx = parseLeague(JSON.parse(readFileSync(new URL('./fixtures/yahoo/league.json', import.meta.url), 'utf8')));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addInitScript(() => localStorage.setItem('cap-drafter:help-seen', '1'));
+  await context.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: true, signedIn: true } }));
+  const leagues = [{ key: '466.l.12345', name: 'A', teams: 3, draftStatus: 'draft', scoring: 'head' }, { key: '466.l.2', name: 'B', teams: 3, draftStatus: 'predraft', scoring: 'head' }];
+  await context.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: { leagues } }));
+  await context.route('**/api/yahoo/league?*', (r) => r.fulfill({ json: { league: leagueFor(fx, new URL(r.request().url()).searchParams.get('key')) } }));
+  context.dialogs = dialogs;
+  context.on('page', (pg) => pg.on('dialog', (d) => (context.dialogs === 'accept' ? d.accept() : d.dismiss())));
+  return context;
+}
+async function yahooPage(context) {
+  const page = await context.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  await page.goto(base);
+  await page.waitForSelector('#players-body tr');
+  return page;
+}
+async function importYahoo(page, key = '466.l.12345') {
+  await page.click('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  await page.check(`input[value="${key}"]`);
+  await page.click('#league-import');
+  await page.waitForFunction(() => !/Importing|Loading|Checking/.test(document.getElementById('yahoo-status').textContent));
+}
+const storedPicks = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('cap-drafter:yahoo-picks') || 'null')?.picks ?? null);
+
+test('a Yahoo league that lists no teams still imports, one named team per seat', { skip }, async () => {
+  const context = await yahooContext((fx) => ({ ...fx, teams: [], numTeams: 12 }));
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  assert.match(await page.textContent('#yahoo-status'), /Imported/);
+  assert.equal(await page.inputValue('[name=teams]'), '12');
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+test('switching to another Yahoo league asks before clearing picks', { skip }, async () => {
+  const context = await yahooContext((fx, key) => ({ ...fx, key, name: key === '466.l.2' ? 'B' : 'A' }), { dialogs: 'dismiss' });
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await logPick(page, 'Nikola Jokic', 80, 1);
+  await importYahoo(page, '466.l.2');
+  assert.match(await page.textContent('#yahoo-status'), /cancelled/);
+  assert.equal((await storedPicks(page)).length, 1, 'declined: the pick stays');
+  context.dialogs = 'accept';
+  await importYahoo(page, '466.l.2');
+  assert.match(await page.textContent('#yahoo-status'), /Imported “B”/);
+  assert.deepEqual(await storedPicks(page), [], 'accepted: a new draft');
+  await context.close();
+});
+
+test('a budget set by hand while connected survives a refresh, with the picks logged under it', { skip }, async () => {
+  const context = await yahooContext((fx) => ({ ...fx, budget: null }));
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.fill('[name=budget]', '400');
+  await page.press('[name=budget]', 'Tab');
+  assert.match(await logPick(page, 'Nikola Jokic', 300, 1), /\$300/);
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  await importYahoo(page);
+  assert.equal(await page.inputValue('[name=budget]'), '400');
+  assert.equal((await storedPicks(page)).length, 1, 'the $300 pick is restored');
+  assert.doesNotMatch(await page.textContent('#log-msg'), /didn’t fit/);
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+test('a tab connected to Yahoo never overwrites another tab’s own draft', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const own = await yahooPage(context);
+  const connected = await yahooPage(context);
+  await importYahoo(connected);
+  await logPick(own, 'Victor Wembanyama', 60, 0);
+  await logPick(connected, 'Nikola Jokic', 80, 1);
+  await own.waitForTimeout(200);
+  const saved = await own.evaluate(() => JSON.parse(localStorage.getItem('cap-drafter:v1')).draft.picks.map((p) => p.name));
+  assert.deepEqual(saved, ['Victor Wembanyama']);
+  assert.equal(await own.evaluate(() => document.querySelectorAll('#sold-strip > *').length), 2, 'still on screen in the first tab');
+  await context.close();
+});
+
+test('the league picker shows Yahoo data, so the footer credits Yahoo while it is open', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const page = await yahooPage(context);
+  await page.click('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  assert.equal(await page.isVisible('#yahoo-credit'), true);
+  await page.click('#league-cancel');
+  assert.equal(await page.isHidden('#yahoo-credit'), true, 'gone again once nothing from Yahoo is shown');
   await context.close();
 });

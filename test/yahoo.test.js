@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { list, obj, parseLeague, parseLeagues } from '../server/yahoo-parse.js';
 import { SESSION_COOKIE, STATE_COOKIE, seal, unseal } from '../server/session.js';
 import { leagueFromYahoo } from '../site/lib/yahoo.js';
@@ -223,4 +223,59 @@ test('a league outside the app’s limits is refused with the reason, not import
   assert.match(leagueFromYahoo({ ...base, teams: [], numTeams: null }).problem.message, /Teams must be/);
   assert.match(leagueFromYahoo({ ...base, rosterSize: 40 }).problem.message, /Roster spots must be/);
   assert.match(leagueFromYahoo({ ...base, budget: 5 }).problem.message, /Budget per team/);
+});
+
+// ---------- independent review findings (2026-12-09) ----------
+test('a dead sign-in clears the cookie, so the next Connect goes back to Yahoo', async () => {
+  const { GET } = await import('../api/yahoo/leagues.js');
+  const live = seal({ at: 'AT', rt: 'RT', exp: Date.now() + 3600_000 }, SECRET);
+  globalThis.fetch = async () => new Response('', { status: 401 });
+  const res = await GET(new Request('https://app.example/api/yahoo/leagues', { headers: { cookie: `${SESSION_COOKIE}=${live}` } }));
+  assert.equal(res.status, 401);
+  assert.ok(setCookies(res).some((c) => c.startsWith(`${SESSION_COOKIE}=;`) && /Max-Age=0/.test(c)), 'API 401 clears the session');
+
+  const expiring = seal({ at: 'AT', rt: 'RT', exp: Date.now() + 1000 }, SECRET);
+  globalThis.fetch = async () => new Response('', { status: 400 }); // refresh refused
+  const res2 = await GET(new Request('https://app.example/api/yahoo/leagues', { headers: { cookie: `${SESSION_COOKIE}=${expiring}` } }));
+  assert.equal(res2.status, 401);
+  assert.ok(setCookies(res2).some((c) => c.startsWith(`${SESSION_COOKIE}=;`) && /Max-Age=0/.test(c)), 'failed refresh clears the session');
+});
+
+test('rate limits: a long Retry-After is honoured by stopping, and HTTP 999 counts as throttling', async () => {
+  const { api } = await import('../server/yahoo.js');
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response('', { status: 429, headers: { 'retry-after': '60' } }); };
+  await assert.rejects(api({ at: 'AT' }, 'x', { wait: async () => assert.fail('must not wait past Retry-After') }), (err) => err.status === 429 && /60 seconds/.test(err.message));
+  assert.equal(calls, 1, 'no retry inside a longer Retry-After');
+
+  calls = 0;
+  // Response() can't hold a status outside 200-599, so 999 is a plain stand-in.
+  const yahoo999 = { status: 999, ok: false, headers: new Headers(), text: async () => '' };
+  globalThis.fetch = async () => (++calls === 1 ? yahoo999 : Response.json({ ok: true }));
+  assert.deepEqual(await api({ at: 'AT' }, 'x', { wait: async () => {} }), { ok: true });
+  assert.equal(calls, 2, '999 is retried like 429');
+});
+
+test('team names: an empty team list or a missing name still gives one named team per seat', () => {
+  const base = parseLeague(fixture('league'));
+  const r = leagueFromYahoo({ ...base, teams: [], numTeams: 12 });
+  assert.equal(r.problem, null);
+  assert.equal(r.teamNames.length, 12);
+  assert.ok(r.teamNames.every((n) => typeof n === 'string' && n));
+  const noName = leagueFromYahoo({ ...base, teams: base.teams.map((t, i) => (i === 1 ? { ...t, name: undefined } : t)) });
+  assert.equal(noName.teamNames[1], 'Team 2');
+});
+
+test('my team is only marked when the user really owns one', () => {
+  const base = parseLeague(fixture('league'));
+  assert.equal(leagueFromYahoo(base).ownsTeam, true);
+  assert.equal(leagueFromYahoo({ ...base, teams: base.teams.map((t) => ({ ...t, mine: false })) }).ownsTeam, false);
+});
+
+test('no draft-results call anywhere in the server code', () => {
+  for (const dir of ['../api/auth/', '../api/yahoo/', '../server/']) {
+    for (const f of readdirSync(new URL(dir, import.meta.url))) {
+      assert.doesNotMatch(readFileSync(new URL(dir + f, import.meta.url), 'utf8'), /draftresults|draft_results/i, `${dir}${f}`);
+    }
+  }
 });
