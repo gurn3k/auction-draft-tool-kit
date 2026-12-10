@@ -718,3 +718,68 @@ test('a double click whose second call fails never connects without the lock', {
   assert.match(await b.textContent('#yahoo-status'), /another tab/, 'A holds the lock, so B is refused');
   await context.close();
 });
+
+// ---------- seventh review (2026-12-10) ----------
+test('Disconnect while Connect is still loading leagues cancels it, and frees the lock', { skip }, async () => {
+  const context = await yahooContext((fx, key) => ({ ...fx, key }));
+  const a = await yahooPage(context);
+  await importYahoo(a);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await a.route('**/api/yahoo/leagues', async (r) => { await gate; await r.fulfill({ json: { leagues: [{ key: '466.l.2', name: 'B', teams: 3, draftStatus: 'predraft', scoring: 'head' }] } }); });
+  await a.click('#yahoo-import');
+  await a.waitForFunction(() => /Loading/.test(document.getElementById('yahoo-status').textContent));
+  await a.click('#yahoo-disconnect');
+  await a.waitForFunction(() => /Disconnected/.test(document.getElementById('yahoo-status').textContent));
+  release();
+  await a.waitForTimeout(800);
+  assert.match(await a.textContent('#yahoo-status'), /Disconnected/, 'the cancelled Connect doesn’t import');
+  assert.equal(await a.isHidden('#yahoo-disconnect'), true);
+  assert.equal(await a.evaluate(() => document.getElementById('league-picker').open), false);
+  const b = await yahooPage(context);
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect');
+  await context.close();
+});
+
+test('a new Connect right after Disconnect works, and the cancelled one can’t free its lock', { skip }, async () => {
+  const context = await yahooContext((fx, key) => ({ ...fx, key }));
+  const a = await yahooPage(context);
+  await importYahoo(a);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let loaded;
+  const done = new Promise((r) => { loaded = r; });
+  await a.route('**/api/yahoo/league?key=466.l.2', async (r) => { await gate; await r.fallback(); loaded(); });
+  await a.click('#yahoo-import');
+  await a.waitForSelector('#league-picker[open]');
+  await a.check('input[value="466.l.2"]');
+  await a.click('#league-import');
+  await a.click('#yahoo-disconnect');
+  await a.waitForFunction(() => /Disconnected/.test(document.getElementById('yahoo-status').textContent));
+  await a.click('#yahoo-import'); // not ignored while the cancelled import still loads
+  await a.waitForSelector('#league-picker[open]');
+  release();
+  await done;
+  await a.waitForTimeout(300);
+  const b = await yahooPage(context);
+  await b.click('#yahoo-import');
+  await b.waitForFunction(() => /another tab|leagues/.test(document.getElementById('yahoo-status').textContent));
+  assert.match(await b.textContent('#yahoo-status'), /another tab/, 'A’s new Connect still holds the lock');
+  await a.check('input[value="466.l.12345"]');
+  await a.click('#league-import');
+  await a.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  await context.close();
+});
+
+test('an unexpected answer from the server says so and frees the lock', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: {} }));
+  await a.click('#yahoo-import');
+  await a.waitForFunction(() => /went wrong/.test(document.getElementById('yahoo-status').textContent));
+  const b = await yahooPage(context);
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect');
+  await context.close();
+});

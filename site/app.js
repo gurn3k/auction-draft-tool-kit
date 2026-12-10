@@ -1093,43 +1093,59 @@ const LOCKED_MSG = 'A Yahoo league is already open in another tab. Use that tab,
 
 // One Connect or Import runs at a time: a second click while one is loading is
 // ignored, so a failure in one can't let the lock go under the other.
-let yahooBusy = false;
-const oneAtATime = (fn) => async (...args) => {
-  if (yahooBusy) return;
-  yahooBusy = true;
-  try { await fn(...args); } finally { yahooBusy = false; }
-};
-// Disconnect bumps this, so an import still loading when it's clicked is dropped.
+// Disconnect bumps yahooRun, so a Connect or Import still loading when it's
+// clicked is dropped at its next step, and a new Connect can start at once.
 let yahooRun = 0;
+let busyRun = null;
+const stale = (run) => run !== yahooRun;
+// A run Disconnect cancelled lets the lock go, unless a newer Connect holds it.
+const abandon = (run) => { if (busyRun === run) dropYahooLock(); };
+const oneAtATime = (fn) => async (...args) => {
+  if (busyRun === yahooRun) return;
+  const run = busyRun = yahooRun;
+  try {
+    await fn(run, ...args);
+  } catch {
+    // Something unexpected (say, a malformed answer): say so, and let the lock go.
+    if (!stale(run)) yahooMsg('Something went wrong while connecting Yahoo. Try again.', 'error');
+  } finally {
+    if (busyRun === run) busyRun = null;
+  }
+};
 
-async function startYahooImport() {
+async function startYahooImport(run) {
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
+  if (stale(run)) return abandon(run);
   yahooMsg('Checking your Yahoo sign-in…');
   let s;
   try {
     s = await getJson('/api/yahoo/session');
   } catch {
+    if (stale(run)) return abandon(run);
     return yahooMsg('Connecting Yahoo needs the hosted app; it isn’t available on this local preview.', 'error');
   }
+  if (stale(run)) return abandon(run);
   if (!s.configured) return yahooMsg('Yahoo sign-in isn’t set up on this server yet.', 'error');
   if (!s.signedIn) {
     location.href = '/api/auth/login';
     return;
   }
-  await chooseLeague();
+  await chooseLeague(run);
 }
 
-async function chooseLeague() {
+async function chooseLeague(run) {
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
+  if (stale(run)) return abandon(run);
   yahooMsg('Loading your Yahoo leagues…');
   let leagues;
   try {
     ({ leagues } = await getJson('/api/yahoo/leagues'));
   } catch (err) {
-    return yahooFailed(err);
+    return stale(run) ? abandon(run) : yahooFailed(err);
   }
+  if (stale(run)) return abandon(run);
   if (!leagues.length) return yahooMsg('No NBA leagues found on your Yahoo account for this season.', 'error');
-  if (leagues.length === 1) return importLeague(leagues[0].key);
+  if (leagues.length === 1) return importLeague(run, leagues[0].key);
   yahooMsg(`You're in ${leagues.length} leagues. Pick one to import.`);
   const status = { predraft: 'Draft not started', draft: 'Drafting now', postdraft: 'Draft done' };
   // Leagues drafting now come first, then those still to draft.
@@ -1144,28 +1160,27 @@ async function chooseLeague() {
   if (!$('league-picker').open) $('league-picker').showModal();
 }
 
-$('league-import').addEventListener('click', oneAtATime(async () => {
+$('league-import').addEventListener('click', oneAtATime(async (run) => {
   const choice = document.querySelector('input[name="league-choice"]:checked');
   $('league-picker').close();
-  if (choice) await importLeague(choice.value);
+  if (choice) await importLeague(run, choice.value);
 }));
 $('league-cancel').addEventListener('click', () => { $('league-picker').close(); yahooMsg('Import cancelled.'); dropYahooLock(); });
 $('league-picker').addEventListener('cancel', () => { yahooMsg('Import cancelled.'); dropYahooLock(); }); // Esc
 
-async function importLeague(key) {
-  const run = yahooRun;
+async function importLeague(run, key) {
   yahooMsg('Importing league settings…');
   let league;
   try {
     ({ league } = await getJson(`/api/yahoo/league?key=${encodeURIComponent(key)}`));
   } catch (err) {
-    return run === yahooRun && yahooFailed(err);
+    return stale(run) ? abandon(run) : yahooFailed(err);
   }
-  if (run !== yahooRun) return; // disconnected while it loaded
+  if (stale(run)) return abandon(run); // disconnected while it loaded
   // Hold the lock before connecting, whatever happened while this loaded. Nothing
   // below waits, so no other tab can take it before state.yahoo is set.
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
-  if (run !== yahooRun) return dropYahooLock();
+  if (stale(run)) return abandon(run);
   // Yahoo's gaps (say, no budget) are filled from the user's own setup, never
   // from the league on screen, so a value they typed stays an edit of theirs.
   const r = leagueFromYahoo(league, ownLeague());
