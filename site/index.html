@@ -39,7 +39,7 @@
     <section>
       <h3>Using it in a draft</h3>
       <ol>
-        <li><b>Set up your league.</b> Yahoo's defaults are filled in. Change the budget, teams, roster spots or categories to match yours.</li>
+        <li><b>Set up your league.</b> Connect Yahoo to import your league's settings, or start from Yahoo's defaults and change the budget, teams, roster spots or categories to match yours.</li>
         <li><b>Put the nominated player on the block.</b> Type his name in the board's search box and press Enter, or click his row.</li>
         <li><b>Bid up to "Bid to".</b> It's what he's worth to your team, capped by the most you can afford.</li>
         <li><b>Log the sale.</b> Enter the price and the team that bought him. Every price updates for the money and spots left.</li>
@@ -60,10 +60,10 @@
     <section>
       <h3>Coming next</h3>
       <ul>
-        <li><b>Live Yahoo sync.</b> We've applied to Yahoo for Fantasy API access and are awaiting approval.</li>
-        <li><b>The Chrome extension</b> goes to the Chrome Web Store developer application once Yahoo approves.</li>
+        <li><b>Live draft sync.</b> Yahoo has approved Cap Drafter to read league settings. Reading draft results as they happen needs a further approval from Yahoo.</li>
+        <li><b>The Chrome side panel</b>, beside Yahoo's draft room, follows once Yahoo approves it.</li>
       </ul>
-      <p>We're taking these steps in order so Cap Drafter is fully compliant before each one goes live.</p>
+      <p>We're taking these steps in order so Cap Drafter stays within its agreement with Yahoo at each one.</p>
     </section>
     <form method="dialog"><button type="submit" class="primary" id="help-close">Got it</button></form>
   </dialog>
@@ -107,6 +107,17 @@
           <label class="check"><input type="checkbox" name="fit" checked> Adjust Bid to for my roster’s needs</label>
           <p class="hint fit-hint">Up to ±20% on Live, toward the categories you’re short in. It builds up as you fill your first half of the roster.</p>
         </fieldset>
+        <div class="yahoo">
+          <div class="yahoo-main">
+            <span class="yahoo-title">Yahoo league</span>
+            <p class="yahoo-status" id="yahoo-status" role="status">Connect Yahoo to fill in your league’s budget, roster spots and scoring categories automatically.</p>
+            <ul class="yahoo-warnings" id="yahoo-warnings"></ul>
+          </div>
+          <div class="yahoo-actions">
+            <button type="button" class="quiet" id="yahoo-disconnect" hidden>Disconnect</button>
+            <button type="button" class="primary" id="yahoo-import">Connect Yahoo</button>
+          </div>
+        </div>
         <p class="setup-msg" id="setup-msg" role="status"></p>
         <div class="setup-actions">
           <button type="button" class="quiet" id="yahoo-defaults">Yahoo defaults</button>
@@ -205,10 +216,21 @@
     </div>
   </main>
 
+  <dialog class="picker" id="league-picker" aria-labelledby="picker-title">
+    <h2 id="picker-title">Which league?</h2>
+    <p class="hint">Its budget, roster spots and categories replace the current setup.</p>
+    <div class="league-options" id="league-options"></div>
+    <div class="picker-actions">
+      <button type="button" class="quiet" id="league-cancel">Cancel</button>
+      <button type="button" class="primary" id="league-import">Import league</button>
+    </div>
+  </dialog>
+
   <footer class="colophon">
     <div class="colophon-inner">
+      <p class="fine yahoo-credit" id="yahoo-credit" hidden>Fantasy data provided by <a href="https://sports.yahoo.com/fantasy/" target="_blank" rel="noopener">Yahoo Fantasy</a>.</p>
       <p class="fine" id="data-note"></p>
-      <p class="fine">Coming next: live Yahoo sync (applied for, awaiting Yahoo's approval), then the Chrome extension. We're following that order so each step is fully compliant.</p>
+      <p class="fine">Coming next: live draft sync (needs a further Yahoo approval), then the Chrome side panel.</p>
       <p class="fine">Not affiliated with or endorsed by Yahoo. Values are a guide to bidding, not a prediction.</p>
       <p class="fine">Found a bug or have an idea? <a href="https://github.com/gurn3k/auction-draft-tool-kit/issues/new?template=feedback.yml" target="_blank" rel="noopener">Send feedback</a> (opens a GitHub issue).</p>
       <p class="fine"><a href="privacy.html">Privacy</a>: your draft stays in your browser.</p>

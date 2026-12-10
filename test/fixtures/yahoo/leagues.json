@@ -1,0 +1,7 @@
+{"fantasy_content":{"xml:lang":"en-US","yahoo:uri":"/fantasy/v2/users;use_login=1/games;game_codes=nba/leagues","users":{"0":{"user":[{"guid":"ABCDEF"},{"games":{
+"0":{"game":[{"game_key":"454","game_id":"454","name":"Basketball","code":"nba","type":"full","url":"https://basketball.fantasysports.yahoo.com/nba","season":"2025","is_game_over":1},{"leagues":{"0":{"league":[{"league_key":"454.l.1111","league_id":"1111","name":"Old League","url":"https://basketball.fantasysports.yahoo.com/2025/nba/1111","draft_status":"postdraft","num_teams":10,"scoring_type":"head","season":"2025"}]},"count":1}}]},
+"1":{"game":[{"game_key":"466","game_id":"466","name":"Basketball","code":"nba","type":"full","url":"https://basketball.fantasysports.yahoo.com/nba","season":"2026","is_game_over":0},{"leagues":{
+"0":{"league":[{"league_key":"466.l.12345","league_id":"12345","name":"Office Auction","url":"https://basketball.fantasysports.yahoo.com/nba/12345","draft_status":"predraft","num_teams":12,"scoring_type":"head","season":"2026"}]},
+"1":{"league":[{"league_key":"466.l.67890","league_id":"67890","name":"College Friends","url":"https://basketball.fantasysports.yahoo.com/nba/67890","draft_status":"predraft","num_teams":10,"scoring_type":"point","season":"2026"}]},
+"count":2}}]},
+"count":2}}]},"count":1},"time":"40.1ms","copyright":"Data provided by Yahoo! and STATS, LLC","refresh_rate":"60"}}

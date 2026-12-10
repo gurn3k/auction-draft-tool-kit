@@ -5,6 +5,8 @@ Live auction prices for Yahoo fantasy basketball salary cap drafts.
 
 **Try it:** https://fan-basketball-drafter.vercel.app. It needs no sign-up, and your draft stays in your browser. The site counts page views with Vercel Web Analytics, which sets no cookies and doesn't see your draft.
 
+**Connect Yahoo** (optional) imports your league's budget, roster spots and scoring categories through Yahoo's Fantasy API, which Yahoo has approved Cap Drafter to use. Nothing from Yahoo is saved ([ADR 0014](docs/adr/0014-yahoo-import-under-the-agreement.md)). Hosting it needs four Vercel environment variables: `YAHOO_CLIENT_ID`, `YAHOO_CLIENT_SECRET`, `YAHOO_REDIRECT_URI` and `SESSION_SECRET` (see [ADR 0005](docs/adr/0005-yahoo-sign-in.md#configuration-vercel-environment-variables)).
+
 Found a bug or have an idea? [Send feedback](https://github.com/gurn3k/auction-draft-tool-kit/issues/new?template=feedback.yml).
 
 Not affiliated with Yahoo.
@@ -35,6 +37,7 @@ I recorded each decision as an ADR while I built, including the ones that revers
 | [0002 Valuation method](docs/adr/0002-valuation-method.md) | z-scores against the players who actually get drafted, not the whole league. Shooting percentages are scored by volume-weighted impact, and money is split by value over replacement. The known simplifications are listed rather than hidden. |
 | [0006 Worth to you](docs/adr/0006-worth-to-you.md) | League prices ignore your roster. This tilts the price by up to ±20% toward the categories you're losing. The tilt builds up as you fill the first half of your roster. |
 | [0005 Yahoo sync, parked](docs/adr/0005-yahoo-sign-in.md) | I built sign-in, league import and live draft sync. Then Yahoo started requiring approval for its Fantasy API, so it waits on a private branch until approval comes through, rather than shipping a button that can't work. |
+| [0014 Yahoo import, within the agreement](docs/adr/0014-yahoo-import-under-the-agreement.md) | Yahoo approved API access for league settings. I shipped the import and held back live sync, because draft results aren't in the approved use. The agreement bars storing Yahoo data, so the app saves the user's own setup and picks, never Yahoo's. |
 | [0007 Licensed data](docs/adr/0007-licensed-player-data.md) | Before launch I checked the stats source's terms. They ruled out tools built on scraped data, so I compared five alternatives, switched to a licensed API, and checked the new data matched the old exactly. |
 | [0009 Extension and Yahoo's terms](docs/adr/0009-chrome-extension-and-yahoo-terms.md) | A Chrome extension that reads Yahoo's draft room could skip the API approval, but Yahoo's terms ban automated data collection without permission, so it swaps an approval for a terms risk. I chose a read-only side panel that never touches Yahoo's pages, kept waiting on the API, and emailed Yahoo about the extension's use. |
 | [0010 Notes, not hand-set prices](docs/adr/0010-player-notes.md) | I set one player's price by hand after a season that looked like an anomaly, then reversed it: prices stay computed from data for everyone, and a note on his card flags the anomaly instead. |
