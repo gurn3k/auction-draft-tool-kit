@@ -1099,7 +1099,11 @@ let yahooRun = 0;
 let busyRun = null;
 let signingIn = false; // on the way to Yahoo's sign-in page: Disconnect stops it
 // Back from the browser's cache, the trip is over.
-addEventListener('pageshow', (e) => { if (e.persisted) signingIn = false; });
+addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  signingIn = false;
+  if (/^Taking you to Yahoo/.test($('yahoo-status').textContent)) yahooMsg('');
+});
 const stale = (run) => run !== yahooRun;
 // A run Disconnect cancelled lets the lock go, unless a newer Connect holds it.
 const abandon = (run) => { if (busyRun === run) dropYahooLock(); };
@@ -1117,7 +1121,6 @@ const oneAtATime = (fn) => async (...args) => {
 };
 
 async function startYahooImport(run) {
-  signingIn = false; // an earlier trip that was stopped
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
   if (stale(run)) return abandon(run);
   yahooMsg('Checking your Yahoo sign-in…');
