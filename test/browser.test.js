@@ -672,3 +672,49 @@ test('a double click on Connect Yahoo never shows the other-tab message', { skip
   await page.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
   await context.close();
 });
+
+// ---------- sixth review (2026-12-10) ----------
+test('Disconnect while another league is loading leaves this tab disconnected and the lock free', { skip }, async () => {
+  const context = await yahooContext((fx, key) => ({ ...fx, key }));
+  const a = await yahooPage(context);
+  await importYahoo(a);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let loaded;
+  const done = new Promise((r) => { loaded = r; });
+  await a.route('**/api/yahoo/league?*', async (r) => { await gate; await r.fallback(); loaded(); });
+  await a.click('#yahoo-import');
+  await a.waitForSelector('#league-picker[open]');
+  await a.check('input[value="466.l.2"]');
+  await a.click('#league-import');
+  await a.click('#yahoo-disconnect');
+  await a.waitForFunction(() => /Disconnected/.test(document.getElementById('yahoo-status').textContent));
+  release();
+  await done;
+  await a.waitForTimeout(300);
+  assert.match(await a.textContent('#yahoo-status'), /Disconnected/, 'the late import is dropped');
+  assert.equal(await a.isHidden('#yahoo-disconnect'), true);
+  const b = await yahooPage(context);
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect');
+  await context.close();
+});
+
+test('a double click whose second call fails never connects without the lock', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  let n = 0;
+  await a.route('**/api/yahoo/leagues', async (r) => {
+    if (n++ === 0) { await new Promise((x) => setTimeout(x, 300)); return r.fallback(); }
+    return r.fulfill({ status: 429, json: { error: 'rate_limited', message: 'Yahoo is busy right now. Try again in a minute.' } });
+  });
+  await a.dblclick('#yahoo-import');
+  await a.waitForSelector('#league-picker[open]');
+  await a.click('#league-import');
+  await a.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  const b = await yahooPage(context);
+  await b.click('#yahoo-import');
+  await b.waitForFunction(() => /another tab|Imported/.test(document.getElementById('yahoo-status').textContent));
+  assert.match(await b.textContent('#yahoo-status'), /another tab/, 'A holds the lock, so B is refused');
+  await context.close();
+});

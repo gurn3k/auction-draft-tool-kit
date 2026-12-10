@@ -1091,6 +1091,17 @@ function dropYahooLock() {
 }
 const LOCKED_MSG = 'A Yahoo league is already open in another tab. Use that tab, or disconnect it there first.';
 
+// One Connect or Import runs at a time: a second click while one is loading is
+// ignored, so a failure in one can't let the lock go under the other.
+let yahooBusy = false;
+const oneAtATime = (fn) => async (...args) => {
+  if (yahooBusy) return;
+  yahooBusy = true;
+  try { await fn(...args); } finally { yahooBusy = false; }
+};
+// Disconnect bumps this, so an import still loading when it's clicked is dropped.
+let yahooRun = 0;
+
 async function startYahooImport() {
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
   yahooMsg('Checking your Yahoo sign-in…');
@@ -1130,25 +1141,31 @@ async function chooseLeague() {
       [`${l.teams} teams`, l.scoring === 'point' || l.scoring === 'headpoint' ? 'points' : 'categories', status[l.draftStatus]].filter(Boolean).join(' · '))))));
   yahooOnScreen = true;
   renderYahoo();
-  $('league-picker').showModal();
+  if (!$('league-picker').open) $('league-picker').showModal();
 }
 
-$('league-import').addEventListener('click', () => {
+$('league-import').addEventListener('click', oneAtATime(async () => {
   const choice = document.querySelector('input[name="league-choice"]:checked');
   $('league-picker').close();
-  if (choice) importLeague(choice.value);
-});
+  if (choice) await importLeague(choice.value);
+}));
 $('league-cancel').addEventListener('click', () => { $('league-picker').close(); yahooMsg('Import cancelled.'); dropYahooLock(); });
 $('league-picker').addEventListener('cancel', () => { yahooMsg('Import cancelled.'); dropYahooLock(); }); // Esc
 
 async function importLeague(key) {
+  const run = yahooRun;
   yahooMsg('Importing league settings…');
   let league;
   try {
     ({ league } = await getJson(`/api/yahoo/league?key=${encodeURIComponent(key)}`));
   } catch (err) {
-    return yahooFailed(err);
+    return run === yahooRun && yahooFailed(err);
   }
+  if (run !== yahooRun) return; // disconnected while it loaded
+  // Hold the lock before connecting, whatever happened while this loaded. Nothing
+  // below waits, so no other tab can take it before state.yahoo is set.
+  if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
+  if (run !== yahooRun) return dropYahooLock();
   // Yahoo's gaps (say, no budget) are filled from the user's own setup, never
   // from the league on screen, so a value they typed stays an edit of theirs.
   const r = leagueFromYahoo(league, ownLeague());
@@ -1207,12 +1224,13 @@ function yahooFailed(err) {
   dropYahooLock();
 }
 
-$('yahoo-import').addEventListener('click', startYahooImport);
+$('yahoo-import').addEventListener('click', oneAtATime(startYahooImport));
 $('yahoo-disconnect').addEventListener('click', async () => {
   const logged = state.draft.picks.length;
   if (logged && !confirm(`Disconnecting puts your own setup back. The ${logged} pick${logged > 1 ? 's' : ''} logged with the Yahoo league will be cleared. Continue?`)) return;
   // The user's own setup comes back as saved, including anything another tab changed.
   state.yahoo = null;
+  yahooRun++;
   state.league = { ...YAHOO_DEFAULTS };
   state.draft = newDraft(YAHOO_DEFAULTS);
   if (!load()) logMsg(UNREADABLE_MSG, 'error');
@@ -1249,7 +1267,7 @@ async function handleYahooReturn() {
     not_configured: 'Yahoo sign-in isn’t set up on this server yet.',
     refused: `Yahoo refused the sign-in${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}.`,
   };
-  if (status === 'connected') await chooseLeague();
+  if (status === 'connected') await oneAtATime(chooseLeague)();
   else yahooMsg(messages[status] ?? 'Yahoo sign-in didn’t complete.', 'error');
   return true;
 }
