@@ -574,19 +574,6 @@ test('a connected tab keeps the values set in another tab', { skip }, async () =
 });
 
 // ---------- third review (2026-12-10) ----------
-test('two connected tabs settle: a storage event never triggers a save loop', { skip }, async () => {
-  const context = await yahooContext((fx) => fx);
-  const a = await yahooPage(context);
-  const b = await yahooPage(context);
-  await importYahoo(a);
-  await importYahoo(b);
-  await a.evaluate(() => { window.storageEvents = 0; addEventListener('storage', (e) => { if (e.key === 'cap-drafter:v1') window.storageEvents++; }); });
-  await b.click('#tab-teams');
-  await a.waitForTimeout(1500);
-  assert.ok(await a.evaluate(() => window.storageEvents) <= 2, `storage events: ${await a.evaluate(() => window.storageEvents)}`);
-  await context.close();
-});
-
 test('re-importing the same league keeps a budget typed by hand, through a refresh', { skip }, async () => {
   const context = await yahooContext((fx) => ({ ...fx, budget: null }));
   const page = await yahooPage(context);
@@ -603,5 +590,46 @@ test('re-importing the same league keeps a budget typed by hand, through a refre
   assert.equal(await page.inputValue('[name=budget]'), '400');
   assert.equal((await storedPicks(page)).length, 1);
   assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+// ---------- fourth review (2026-12-10) ----------
+test('only one tab holds a Yahoo league at a time, so tabs can’t overwrite each other’s picks', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  const b = await yahooPage(context);
+  await importYahoo(a);
+  await logPick(a, 'Nikola Jokic', 80, 1);
+  await b.click('#yahoo-import');
+  await b.waitForFunction(() => /another tab/.test(document.getElementById('yahoo-status').textContent));
+  assert.equal(await b.isHidden('#league-picker[open]'), true);
+  await b.click('#tab-teams'); // any save from B
+  assert.equal((await storedPicks(a)).length, 1, 'A’s pick is still saved');
+  await a.click('#yahoo-disconnect');
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'free once A disconnects');
+  await context.close();
+});
+
+test('a budget typed before any pick is restored after a refresh', { skip }, async () => {
+  const context = await yahooContext((fx) => ({ ...fx, budget: null }));
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.fill('[name=budget]', '400');
+  await page.press('[name=budget]', 'Tab');
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  await importYahoo(page);
+  assert.equal(await page.inputValue('[name=budget]'), '400');
+  await context.close();
+});
+
+test('a Yahoo error message is shown once, not doubled', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  await context.route('**/api/yahoo/leagues', (r) => r.fulfill({ status: 502, json: { error: 'yahoo_error', message: 'Yahoo didn’t answer. Try again in a moment.' } }));
+  const page = await yahooPage(context);
+  await page.click('#yahoo-import');
+  await page.waitForFunction(() => /answer/.test(document.getElementById('yahoo-status').textContent));
+  assert.equal(await page.textContent('#yahoo-status'), 'Yahoo didn’t answer. Try again in a moment.');
   await context.close();
 });

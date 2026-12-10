@@ -24,6 +24,7 @@ Yahoo approved Cap Drafter for its Fantasy Sports API. The API Access and Use Ag
   - the **picks the user logs** are saved separately (player, price, team number), with **the numbers they typed by hand** since the import: budget, roster spots or minimum games (say, a budget Yahoo didn't report), and only where they differ from Yahoo's. Category changes aren't saved, because the list is mostly Yahoo's. These are the user's own entries, and losing them to a refresh mid-draft would be worse than the import's convenience is good;
   - after a refresh, Yahoo's settings are gone. The page says so, and connecting the same league again offers the saved picks and edits back. Each pick is replayed through the normal checks, and any that don't fit are dropped and reported.
   - **Switching to another Yahoo league** asks before clearing the picks.
+  - **Only one tab at a time holds a Yahoo league** (a Web Locks lock, released when the tab closes or disconnects; nothing is stored). Two connected tabs would each save their own pick list over the other's.
   - **Disconnect** puts the user's own setup back, as saved, and clears the Yahoo-league picks.
 - **A dead sign-in is forgotten.** When Yahoo refuses the token (revoked, expired, password changed), the session cookie is cleared, so the next Connect Yahoo goes back to Yahoo's sign-in page.
 
