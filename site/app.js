@@ -1098,6 +1098,8 @@ const LOCKED_MSG = 'A Yahoo league is already open in another tab. Use that tab,
 let yahooRun = 0;
 let busyRun = null;
 let signingIn = false; // on the way to Yahoo's sign-in page: Disconnect stops it
+// Back from the browser's cache, the trip is over.
+addEventListener('pageshow', (e) => { if (e.persisted) signingIn = false; });
 const stale = (run) => run !== yahooRun;
 // A run Disconnect cancelled lets the lock go, unless a newer Connect holds it.
 const abandon = (run) => { if (busyRun === run) dropYahooLock(); };
@@ -1115,6 +1117,7 @@ const oneAtATime = (fn) => async (...args) => {
 };
 
 async function startYahooImport(run) {
+  signingIn = false; // an earlier trip that was stopped
   if (!(await takeYahooLock())) return yahooMsg(LOCKED_MSG, 'error');
   if (stale(run)) return abandon(run);
   yahooMsg('Checking your Yahoo sign-in…');
@@ -1128,6 +1131,10 @@ async function startYahooImport(run) {
   if (stale(run)) return abandon(run);
   if (!s.configured) return yahooMsg('Yahoo sign-in isn’t set up on this server yet.', 'error');
   if (!s.signedIn) {
+    // The lock goes now (unless a league is connected): if the trip is stopped,
+    // nothing is left holding it. Coming back takes it again.
+    dropYahooLock();
+    yahooMsg('Taking you to Yahoo to sign in…');
     signingIn = true;
     location.href = '/api/auth/login';
     return;

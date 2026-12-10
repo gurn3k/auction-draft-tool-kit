@@ -775,12 +775,12 @@ test('a new Connect right after Disconnect works, and the cancelled one can’t 
 test('an unexpected answer from the server says so and frees the lock', { skip }, async () => {
   const context = await yahooContext((fx) => fx);
   const a = await yahooPage(context);
-  for (const body of ['{}', 'null']) {
+  for (const [status, body, said] of [[200, '{}', 'Something went wrong talking to Yahoo. Try again.'], [500, 'null', "Yahoo didn't answer: HTTP 500"]]) {
     await a.unroute('**/api/yahoo/leagues');
-    await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ contentType: 'application/json', body }));
+    await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ status, contentType: 'application/json', body }));
     await a.click('#yahoo-import');
-    await a.waitForFunction(() => /went wrong/.test(document.getElementById('yahoo-status').textContent));
-    assert.equal(await a.textContent('#yahoo-status'), 'Something went wrong talking to Yahoo. Try again.', body);
+    await a.waitForFunction(() => /went wrong|answer/.test(document.getElementById('yahoo-status').textContent));
+    assert.equal(await a.textContent('#yahoo-status'), said, `${status} ${body}`);
     await a.evaluate(() => { document.getElementById('yahoo-status').textContent = ''; });
   }
   const b = await yahooPage(context);
@@ -811,5 +811,26 @@ test('Disconnect while the page is leaving for Yahoo sign-in stops it, so it doe
   assert.doesNotMatch(a.url(), /yahoo=connected/, 'the sign-in never came back');
   assert.match(await a.textContent('#yahoo-status'), /Disconnected/);
   assert.equal(await a.isHidden('#yahoo-disconnect'), true);
+  await context.close();
+});
+
+// ---------- ninth review (2026-12-10) ----------
+test('a sign-in trip that is stopped (Esc, the Stop button) never leaves the Yahoo lock held', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  await a.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: true, signedIn: false } }));
+  let asked;
+  const leaving = new Promise((r) => { asked = r; });
+  await a.route('**/api/auth/login', async (r) => { asked(); await new Promise((x) => setTimeout(x, 1000)); await r.fulfill({ status: 302, headers: { location: `${base}?yahoo=connected` } }).catch(() => { /* stopped */ }); });
+  await a.evaluate(() => {
+    document.getElementById('yahoo-import').click();
+    setTimeout(() => window.stop(), 300); // what Esc or the Stop button does
+  });
+  await leaving;
+  await a.waitForTimeout(1500);
+  assert.doesNotMatch(a.url(), /yahoo=connected/, 'the trip was stopped');
+  const b = await yahooPage(context);
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect');
   await context.close();
 });
