@@ -298,3 +298,18 @@ test('a long Retry-After on a 503 also tells the user how long to wait', async (
   globalThis.fetch = async () => new Response('', { status: 503, headers: { 'retry-after': '30' } });
   await assert.rejects(api({ at: 'AT' }, 'x', { wait: async () => assert.fail('must not wait') }), (err) => err.status === 429 && /30 seconds/.test(err.message));
 });
+
+// ---------- third review (2026-12-10) ----------
+test('a Yahoo outage during token refresh keeps the session; only a refused token signs out', async () => {
+  const { GET } = await import('../api/yahoo/leagues.js');
+  const expiring = seal({ at: 'AT', rt: 'RT', exp: Date.now() + 1000 }, SECRET);
+  const req = () => new Request('https://app.example/api/yahoo/leagues', { headers: { cookie: `${SESSION_COOKIE}=${expiring}` } });
+  globalThis.fetch = async () => new Response('', { status: 503 });
+  const outage = await GET(req());
+  assert.equal(outage.status, 502);
+  assert.ok(!setCookies(outage).some((c) => c.startsWith(`${SESSION_COOKIE}=;`)), 'an outage does not clear the session');
+  globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+  assert.ok(!setCookies(await GET(req())).some((c) => c.startsWith(`${SESSION_COOKIE}=;`)), 'nor does a network error');
+  globalThis.fetch = async () => new Response('', { status: 401 });
+  assert.equal((await GET(req())).status, 401, 'a refused refresh token does sign out');
+});

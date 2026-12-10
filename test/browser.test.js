@@ -572,3 +572,36 @@ test('a connected tab keeps the values set in another tab', { skip }, async () =
   assert.deepEqual(saved, { jokicni01: 77 });
   await context.close();
 });
+
+// ---------- third review (2026-12-10) ----------
+test('two connected tabs settle: a storage event never triggers a save loop', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  const b = await yahooPage(context);
+  await importYahoo(a);
+  await importYahoo(b);
+  await a.evaluate(() => { window.storageEvents = 0; addEventListener('storage', (e) => { if (e.key === 'cap-drafter:v1') window.storageEvents++; }); });
+  await b.click('#tab-teams');
+  await a.waitForTimeout(1500);
+  assert.ok(await a.evaluate(() => window.storageEvents) <= 2, `storage events: ${await a.evaluate(() => window.storageEvents)}`);
+  await context.close();
+});
+
+test('re-importing the same league keeps a budget typed by hand, through a refresh', { skip }, async () => {
+  const context = await yahooContext((fx) => ({ ...fx, budget: null }));
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.fill('[name=budget]', '400');
+  await page.press('[name=budget]', 'Tab');
+  await logPick(page, 'Nikola Jokic', 300, 1);
+  await importYahoo(page); // same league, no refresh
+  assert.equal(await page.inputValue('[name=budget]'), '400');
+  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('cap-drafter:yahoo-picks'))).edits, { budget: 400 });
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  await importYahoo(page);
+  assert.equal(await page.inputValue('[name=budget]'), '400');
+  assert.equal((await storedPicks(page)).length, 1);
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});

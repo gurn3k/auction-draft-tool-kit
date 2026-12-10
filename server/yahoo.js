@@ -20,7 +20,11 @@ async function tokenRequest(cfg, params) {
     headers: { Authorization: basic(cfg), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params),
   });
-  if (!res.ok) throw new Error(`Yahoo token request failed (HTTP ${res.status}).`);
+  if (!res.ok) {
+    const err = new Error(`Yahoo token request failed (HTTP ${res.status}).`);
+    err.tokenStatus = res.status;
+    throw err;
+  }
   const t = await res.json();
   return { at: t.access_token, rt: t.refresh_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 };
 }
@@ -49,8 +53,11 @@ export async function session(request, cfg) {
     const fresh = await tokenRequest(cfg, { grant_type: 'refresh_token', refresh_token: tokens.rt, redirect_uri: cfg.redirect });
     fresh.rt ??= tokens.rt; // Yahoo may or may not issue a new refresh token
     return { tokens: fresh, setCookie: sessionCookie(cfg, fresh) };
-  } catch {
-    throw new NotSignedIn(); // revoked or expired: sign in again
+  } catch (err) {
+    // Yahoo refused the refresh token (revoked or expired): sign in again. An
+    // outage or network error isn't a sign-out; the user can simply retry.
+    if (err.tokenStatus === 400 || err.tokenStatus === 401) throw new NotSignedIn();
+    throw new Error('Yahoo didn’t answer. Try again in a moment.');
   }
 }
 

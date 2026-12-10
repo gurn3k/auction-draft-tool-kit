@@ -60,7 +60,19 @@ let valued = [];
 let valuedKey = '';
 
 // ---------- persistence (a per-browser convenience; the app works without it) ----------
+// The user's own setup as saved (or Yahoo's defaults), never a Yahoo import.
+function ownLeague() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (saved && usableSave(saved, CATEGORIES.map((c) => c.key))) return saved.league;
+  } catch { /* blocked or damaged */ }
+  return { ...YAHOO_DEFAULTS };
+}
+// Set while re-rendering for another tab's save, so that render doesn't save
+// in turn and set off the other tab again.
+let fromOtherTab = false;
 function save() {
+  if (fromOtherTab) return;
   try {
     const { source, csv, myValues, sort, fit, showDrafted, tab } = state;
     if (!state.yahoo) {
@@ -104,7 +116,8 @@ window.addEventListener('storage', (e) => {
       state.myValues = saved.myValues ?? {};
       state.csv = saved.csv ?? null;
       state.source = saved.source === 'csv' && state.csv ? 'csv' : 'bundled';
-      render();
+      fromOtherTab = true;
+      try { render(); } finally { fromOtherTab = false; }
     } catch { /* unreadable: keep what's on screen */ }
     return;
   }
@@ -1098,7 +1111,9 @@ async function importLeague(key) {
   } catch (err) {
     return yahooFailed(err);
   }
-  const r = leagueFromYahoo(league, state.league);
+  // Yahoo's gaps (say, no budget) are filled from the user's own setup, never
+  // from the league on screen, so a value they typed stays an edit of theirs.
+  const r = leagueFromYahoo(league, ownLeague());
   if (r.problem) return yahooMsg(`“${league.name}” can’t be imported: ${r.problem.message}`, 'error', { fromYahoo: true });
   const same = state.yahoo?.key === league.key;
   // Switching to another Yahoo league starts a new draft: ask before clearing picks.
