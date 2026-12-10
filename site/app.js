@@ -88,7 +88,9 @@ function save() {
     let saved = null;
     try { saved = JSON.parse(text || 'null'); } catch { /* damaged */ }
     const usable = saved && usableSave(saved, CATEGORIES.map((c) => c.key));
-    if (text && !usable) localStorage.setItem(UNREADABLE, text); // keep a damaged save aside, as load() does
+    if (text && !usable) {
+      try { localStorage.setItem(UNREADABLE, text); } catch { /* nowhere to keep it */ } // as load() does
+    }
     const own = usable ? saved : { league: { ...YAHOO_DEFAULTS }, draft: newDraft(YAHOO_DEFAULTS), minGames15: true };
     localStorage.setItem(STORE, JSON.stringify({ ...own, source, csv, myValues, sort, fit, showDrafted, tab }));
     const edits = userEdits(state.league, state.yahoo.imported);
@@ -1057,6 +1059,9 @@ async function getJson(url, init) {
 
 // fromYahoo: the message shows Yahoo data (a league's name), so Yahoo is credited.
 function yahooMsg(text, kind = '', { fromYahoo = false } = {}) {
+  // Any failure that leaves this tab without a league lets the lock go, so
+  // another tab isn't told a league is open here. (No-op while connected.)
+  if (kind === 'error') dropYahooLock();
   const m = $('yahoo-status');
   m.textContent = text;
   m.className = `yahoo-status ${kind}`;
@@ -1068,15 +1073,16 @@ function yahooMsg(text, kind = '', { fromYahoo = false } = {}) {
 // other's saved picks. The browser releases the lock when the tab closes, and
 // nothing is stored. Browsers without Web Locks simply aren't limited.
 let releaseYahooLock = null;
+let lockRequest = null; // a request in flight, shared by a double click
 function takeYahooLock() {
   if (releaseYahooLock || !navigator.locks) return Promise.resolve(true);
-  return new Promise((resolve) => {
+  lockRequest ??= new Promise((resolve) => {
     navigator.locks.request('cap-drafter:yahoo', { ifAvailable: true }, (lock) => {
       if (!lock) return resolve(false);
-      resolve(true);
-      return new Promise((release) => { releaseYahooLock = release; });
+      return new Promise((release) => { releaseYahooLock = release; resolve(true); });
     }).catch(() => resolve(true));
-  });
+  }).finally(() => { lockRequest = null; });
+  return lockRequest;
 }
 function dropYahooLock() {
   if (state.yahoo || !releaseYahooLock) return;

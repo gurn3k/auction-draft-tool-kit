@@ -633,3 +633,42 @@ test('a Yahoo error message is shown once, not doubled', { skip }, async () => {
   assert.equal(await page.textContent('#yahoo-status'), 'Yahoo didn’t answer. Try again in a moment.');
   await context.close();
 });
+
+// ---------- fifth review (2026-12-10) ----------
+test('a failed Connect never leaves the Yahoo lock held', { skip }, async () => {
+  for (const [why, route] of [
+    ['rate limited', (r) => r.fulfill({ status: 429, json: { error: 'rate_limited', message: 'Yahoo is busy right now. Try again in a minute.' } })],
+    ['no leagues', (r) => r.fulfill({ json: { leagues: [] } })],
+  ]) {
+    const context = await yahooContext((fx) => fx);
+    const a = await yahooPage(context);
+    await a.route('**/api/yahoo/leagues', route);
+    await a.click('#yahoo-import');
+    await a.waitForFunction(() => /busy|No NBA leagues/.test(document.getElementById('yahoo-status').textContent));
+    const b = await yahooPage(context);
+    await importYahoo(b);
+    assert.match(await b.textContent('#yahoo-status'), /Imported/, `tab B can connect after tab A: ${why}`);
+    await context.close();
+  }
+  const context = await yahooContext((fx) => fx);
+  const a = await yahooPage(context);
+  await a.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: false, signedIn: false } }));
+  await a.click('#yahoo-import');
+  await a.waitForFunction(() => /isn’t set up/.test(document.getElementById('yahoo-status').textContent));
+  const b = await yahooPage(context);
+  await importYahoo(b);
+  assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect after tab A: not configured');
+  await context.close();
+});
+
+test('a double click on Connect Yahoo never shows the other-tab message', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const page = await yahooPage(context);
+  await page.evaluate(() => { window.msgs = []; new MutationObserver(() => window.msgs.push(document.getElementById('yahoo-status').textContent)).observe(document.getElementById('yahoo-status'), { childList: true, characterData: true, subtree: true }); });
+  await page.dblclick('#yahoo-import');
+  await page.waitForSelector('#league-picker[open]');
+  assert.ok(!(await page.evaluate(() => window.msgs)).some((m) => /another tab/.test(m)));
+  await page.click('#league-import');
+  await page.waitForFunction(() => /Imported/.test(document.getElementById('yahoo-status').textContent));
+  await context.close();
+});
