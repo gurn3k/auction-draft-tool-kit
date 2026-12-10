@@ -6,7 +6,7 @@ import { projectionsFromCsv } from './lib/csv.js';
 import { fitDrivers, fitFactor, fitStrength, needWeights, worthToYou } from './lib/fit.js';
 import { findPlayer } from './lib/match.js';
 import { customId } from './lib/names.js';
-import { leagueFromYahoo } from './lib/yahoo.js';
+import { leagueFromYahoo, userEdits } from './lib/yahoo.js';
 
 const STORE = 'cap-drafter:v1';
 // Picks logged while a Yahoo league is connected. They're the user's own entries
@@ -75,7 +75,7 @@ function save() {
     const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     const own = saved && usableSave(saved, CATEGORIES.map((c) => c.key)) ? saved : { league: { ...YAHOO_DEFAULTS }, draft: newDraft(YAHOO_DEFAULTS), minGames15: true };
     localStorage.setItem(STORE, JSON.stringify({ ...own, source, csv, myValues, sort, fit, showDrafted, tab }));
-    const edits = Object.fromEntries(Object.entries(state.league).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(state.yahoo.imported[k])));
+    const edits = userEdits(state.league, state.yahoo.imported);
     localStorage.setItem(YAHOO_PICKS, JSON.stringify({ picks: state.draft.picks.map(({ playerId, name, price, team }) => ({ playerId, name, price, team })), edits }));
   } catch { /* storage full or blocked: keep going in memory */ }
 }
@@ -84,7 +84,7 @@ function loadYahooPicks() {
     const saved = JSON.parse(localStorage.getItem(YAHOO_PICKS) || 'null');
     const ok = Array.isArray(saved?.picks) && saved.picks.length
       && saved.picks.every((p) => typeof p?.playerId === 'string' && Number.isInteger(p.price) && p.price >= 1 && Number.isInteger(p.team) && p.team >= 0);
-    const edits = saved?.edits && typeof saved.edits === 'object' && !Array.isArray(saved.edits) ? saved.edits : {};
+    const edits = userEdits(saved?.edits, {}); // damaged or foreign values are dropped
     pendingYahooPicks = ok ? { picks: saved.picks, edits } : null;
     if (!ok) localStorage.removeItem(YAHOO_PICKS);
   } catch { pendingYahooPicks = null; }
@@ -93,8 +93,21 @@ const forgetYahooPicks = () => { pendingYahooPicks = null; try { localStorage.re
 // Another tab saved (say, picks logged there): take its state so neither tab
 // overwrites the other's picks with a stale copy.
 window.addEventListener('storage', (e) => {
-  // A tab with a Yahoo league on screen keeps its own (unsaved) league.
-  if (e.key !== STORE || !e.newValue || state.yahoo) return;
+  if (e.key !== STORE || !e.newValue) return;
+  // A tab with a Yahoo league on screen keeps its own (unsaved) league and draft,
+  // but takes the user's other saved data (their values, projections file), so
+  // its next save doesn't put back a stale copy.
+  if (state.yahoo) {
+    try {
+      const saved = JSON.parse(e.newValue);
+      if (!usableSave(saved, CATEGORIES.map((c) => c.key))) return;
+      state.myValues = saved.myValues ?? {};
+      state.csv = saved.csv ?? null;
+      state.source = saved.source === 'csv' && state.csv ? 'csv' : 'bundled';
+      render();
+    } catch { /* unreadable: keep what's on screen */ }
+    return;
+  }
   if (!load()) logMsg(UNREADABLE_MSG, 'error');
   fillSetup();
   render();
@@ -1097,7 +1110,7 @@ async function importLeague(key) {
   // refresh, once the user confirms it's that league. Settings the user changed
   // by hand while connected (say, a budget Yahoo didn't report) come back too.
   let picks = same ? state.draft.picks : [];
-  let edits = same ? Object.fromEntries(Object.entries(state.league).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(state.yahoo.imported[k]))) : {};
+  let edits = same ? userEdits(state.league, state.yahoo.imported) : {};
   const pending = pendingYahooPicks;
   if (!same && pending?.picks.length && confirm(`Restore the ${pending.picks.length} pick${pending.picks.length > 1 ? 's' : ''} you logged before the page reloaded?`)) {
     picks = pending.picks;

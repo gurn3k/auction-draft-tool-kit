@@ -20,8 +20,8 @@ Yahoo approved Cap Drafter for its Fantasy Sports API. The API Access and Use Ag
 - **Server:** the auth and league routes from 0005 (`/api/auth/*`, `/api/yahoo/session`, `/leagues`, `/league`). The draft-results route isn't included, and a test checks it stays out.
 - **Import:** as in 0005: team count, budget, roster spots without IL/IL+/NA, and the 9 valued categories, with warnings for anything else.
 - **Saving, the one real change from 0005.** The app saves its state in localStorage. While a Yahoo league is on screen:
-  - the **user's own setup and draft** stay exactly as saved, and only their other preferences are updated, so a second tab running the user's own draft is never overwritten;
-  - the **picks the user logs** are saved separately (player, price, team number), with **any setting they changed by hand** since the import (say, a budget Yahoo didn't report). These are the user's own entries, and losing them to a refresh mid-draft would be worse than the import's convenience is good;
+  - the **user's own setup and draft** stay exactly as saved, and only their other preferences are updated, so a second tab running the user's own draft is never overwritten. A connected tab also takes the user's values and projections file from other tabs, so it never saves a stale copy back;
+  - the **picks the user logs** are saved separately (player, price, team number), with **the numbers they typed by hand** since the import: budget, roster spots or minimum games (say, a budget Yahoo didn't report), and only where they differ from Yahoo's. Category changes aren't saved, because the list is mostly Yahoo's. These are the user's own entries, and losing them to a refresh mid-draft would be worse than the import's convenience is good;
   - after a refresh, Yahoo's settings are gone. The page says so, and connecting the same league again offers the saved picks and edits back. Each pick is replayed through the normal checks, and any that don't fit are dropped and reported.
   - **Switching to another Yahoo league** asks before clearing the picks.
   - **Disconnect** puts the user's own setup back, as saved, and clears the Yahoo-league picks.

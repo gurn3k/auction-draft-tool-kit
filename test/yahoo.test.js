@@ -279,3 +279,22 @@ test('no draft-results call anywhere in the server code', () => {
     }
   }
 });
+
+// ---------- second review (2026-12-10) ----------
+test('only numbers the user typed are kept as edits: never categories, never Yahoo’s values', async () => {
+  const { userEdits } = await import('../site/lib/yahoo.js');
+  const imported = { teams: 12, budget: 200, rosterSize: 13, minGames: 15, categories: ['pts', 'reb', 'fg'] };
+  assert.deepEqual(userEdits({ ...imported }, imported), {}, 'nothing changed');
+  assert.deepEqual(userEdits({ ...imported, categories: ['fg', 'pts', 'reb'] }, imported), {}, 'reordered categories are not an edit');
+  assert.deepEqual(userEdits({ ...imported, categories: null }, imported), {}, 'categories are never saved, null included');
+  assert.deepEqual(userEdits({ ...imported, budget: 400, minGames: 10 }, imported), { budget: 400, minGames: 10 });
+  assert.deepEqual(userEdits({ ...imported, teams: 10 }, imported), {}, 'a team-count change starts a new draft, so it is not carried');
+  // Damaged edits read back from storage are cleaned to the same rules.
+  assert.deepEqual(userEdits({ ...imported, ...{ budget: 'x', rosterSize: -3, categories: ['foo'], evil: 1 } }, imported), {});
+});
+
+test('a long Retry-After on a 503 also tells the user how long to wait', async () => {
+  const { api } = await import('../server/yahoo.js');
+  globalThis.fetch = async () => new Response('', { status: 503, headers: { 'retry-after': '30' } });
+  await assert.rejects(api({ at: 'AT' }, 'x', { wait: async () => assert.fail('must not wait') }), (err) => err.status === 429 && /30 seconds/.test(err.message));
+});

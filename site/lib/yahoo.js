@@ -42,3 +42,19 @@ export function leagueFromYahoo(y, current = YAHOO_DEFAULTS) {
     warnings,
   };
 }
+
+// The settings a user typed by hand while a Yahoo league is connected (say, a
+// budget Yahoo didn't report). Only these numbers are ever saved, and only when
+// they differ from the import, so nothing Yahoo reported is stored (ADR 0014).
+// Categories are left out: the list is mostly Yahoo's, and order alone differs.
+// Teams are left out: changing them starts a new draft anyway.
+const EDITABLE = ['budget', 'rosterSize', 'minGames'];
+export function userEdits(league, imported) {
+  const out = {};
+  for (const k of EDITABLE) {
+    const v = league?.[k];
+    if (Number.isInteger(v) && v >= 0 && v !== imported?.[k]) out[k] = v;
+  }
+  return out;
+}
+

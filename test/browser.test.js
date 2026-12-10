@@ -523,3 +523,52 @@ test('the league picker shows Yahoo data, so the footer credits Yahoo while it i
   assert.equal(await page.isHidden('#yahoo-credit'), true, 'gone again once nothing from Yahoo is shown');
   await context.close();
 });
+
+// ---------- second review (2026-12-10) ----------
+test('ticking every category while connected, then reconnecting after a refresh, restores cleanly', { skip }, async () => {
+  const context = await yahooContext((fx) => fx); // 8 categories, no TO
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.check('input[name="cat"][value="tov"]'); // all 9 ticked: stored as categories: null
+  await logPick(page, 'Nikola Jokic', 80, 1);
+  const stored = await page.evaluate(() => localStorage.getItem('cap-drafter:yahoo-picks'));
+  assert.doesNotMatch(stored, /categories/, 'no category list is saved');
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  await importYahoo(page);
+  assert.match(await page.textContent('#yahoo-status'), /Imported/);
+  assert.equal((await storedPicks(page)).length, 1);
+  await importYahoo(page); // the same league again, without a refresh
+  assert.match(await page.textContent('#yahoo-status'), /Imported/);
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+test('unticking and re-ticking a category saves nothing from Yahoo', { skip }, async () => {
+  const context = await yahooContext((fx) => ({ ...fx, categories: ['pts', 'reb', 'ast', 'fg', 'ft', 'tpm', 'stl', 'blk'] }));
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.uncheck('input[name="cat"][value="pts"]');
+  await page.check('input[name="cat"][value="pts"]');
+  await logPick(page, 'Nikola Jokic', 80, 1);
+  const stored = JSON.parse(await page.evaluate(() => localStorage.getItem('cap-drafter:yahoo-picks')));
+  assert.deepEqual(stored.edits, {});
+  await context.close();
+});
+
+test('a connected tab keeps the values set in another tab', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const own = await yahooPage(context);
+  const connected = await yahooPage(context);
+  await importYahoo(connected);
+  await own.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('cap-drafter:v1'));
+    s.myValues = { jokicni01: 77 };
+    localStorage.setItem('cap-drafter:v1', JSON.stringify(s));
+  });
+  await connected.waitForTimeout(200);
+  await logPick(connected, 'Victor Wembanyama', 60, 1); // a save from the connected tab
+  const saved = await own.evaluate(() => JSON.parse(localStorage.getItem('cap-drafter:v1')).myValues);
+  assert.deepEqual(saved, { jokicni01: 77 });
+  await context.close();
+});

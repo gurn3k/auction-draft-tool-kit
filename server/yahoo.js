@@ -83,7 +83,7 @@ export async function api(tokens, path, { retry = RETRY, wait = sleep } = {}) {
     }
     await wait(backoffMs(attempt, res.headers.get('retry-after'), retry));
   }
-  if (res.status === 429 || res.status === 999) {
+  if (asked || res.status === 429 || res.status === 999) {
     const err = new Error(asked ? `Yahoo is busy right now and asked us to wait ${asked} seconds. Try again then.` : 'Yahoo is busy right now. Try the import again in a minute.');
     err.status = 429;
     throw err;
