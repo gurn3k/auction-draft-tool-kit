@@ -775,11 +775,41 @@ test('a new Connect right after Disconnect works, and the cancelled one can’t 
 test('an unexpected answer from the server says so and frees the lock', { skip }, async () => {
   const context = await yahooContext((fx) => fx);
   const a = await yahooPage(context);
-  await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: {} }));
-  await a.click('#yahoo-import');
-  await a.waitForFunction(() => /went wrong/.test(document.getElementById('yahoo-status').textContent));
+  for (const body of ['{}', 'null']) {
+    await a.unroute('**/api/yahoo/leagues');
+    await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ contentType: 'application/json', body }));
+    await a.click('#yahoo-import');
+    await a.waitForFunction(() => /went wrong/.test(document.getElementById('yahoo-status').textContent));
+    assert.equal(await a.textContent('#yahoo-status'), 'Something went wrong talking to Yahoo. Try again.', body);
+    await a.evaluate(() => { document.getElementById('yahoo-status').textContent = ''; });
+  }
   const b = await yahooPage(context);
   await importYahoo(b);
   assert.match(await b.textContent('#yahoo-status'), /Imported/, 'tab B can connect');
+  await context.close();
+});
+
+// ---------- eighth review (2026-12-10) ----------
+test('Disconnect while the page is leaving for Yahoo sign-in stops it, so it doesn’t come back connected', { skip }, async () => {
+  const context = await yahooContext((fx, key) => ({ ...fx, key }));
+  const a = await yahooPage(context);
+  await importYahoo(a);
+  await a.route('**/api/yahoo/session', (r) => r.fulfill({ json: { configured: true, signedIn: false } }));
+  await a.route('**/api/yahoo/leagues', (r) => r.fulfill({ json: { leagues: [{ key: '466.l.2', name: 'B', teams: 3, draftStatus: 'predraft', scoring: 'head' }] } }));
+  let asked;
+  const leaving = new Promise((r) => { asked = r; });
+  await a.route('**/api/auth/login', async (r) => { asked(); await new Promise((x) => setTimeout(x, 1000)); await r.fulfill({ status: 302, headers: { location: `${base}?yahoo=connected` } }).catch(() => { /* stopped */ }); });
+  // Clicked inside the page, Disconnect once sign-in has been asked for:
+  // Playwright's own click would wait on the navigation.
+  await a.evaluate(() => {
+    document.getElementById('yahoo-import').click();
+    setTimeout(() => document.getElementById('yahoo-disconnect').click(), 300);
+  });
+  await leaving;
+  await a.waitForTimeout(2500);
+  await a.waitForSelector('#players-body tr');
+  assert.doesNotMatch(a.url(), /yahoo=connected/, 'the sign-in never came back');
+  assert.match(await a.textContent('#yahoo-status'), /Disconnected/);
+  assert.equal(await a.isHidden('#yahoo-disconnect'), true);
   await context.close();
 });

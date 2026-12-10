@@ -1048,7 +1048,7 @@ $('show-drafted').addEventListener('change', (e) => { state.showDrafted = e.targ
 // page only, never saved, and the footer credits Yahoo while it's shown.
 async function getJson(url, init) {
   const res = await fetch(url, { credentials: 'same-origin', ...init });
-  const body = await res.json().catch(() => ({}));
+  const body = (await res.json().catch(() => null)) ?? {};
   if (!res.ok) {
     const err = new Error(body.message || body.error || `HTTP ${res.status}`);
     err.code = body.error;
@@ -1097,6 +1097,7 @@ const LOCKED_MSG = 'A Yahoo league is already open in another tab. Use that tab,
 // clicked is dropped at its next step, and a new Connect can start at once.
 let yahooRun = 0;
 let busyRun = null;
+let signingIn = false; // on the way to Yahoo's sign-in page: Disconnect stops it
 const stale = (run) => run !== yahooRun;
 // A run Disconnect cancelled lets the lock go, unless a newer Connect holds it.
 const abandon = (run) => { if (busyRun === run) dropYahooLock(); };
@@ -1107,7 +1108,7 @@ const oneAtATime = (fn) => async (...args) => {
     await fn(run, ...args);
   } catch {
     // Something unexpected (say, a malformed answer): say so, and let the lock go.
-    if (!stale(run)) yahooMsg('Something went wrong while connecting Yahoo. Try again.', 'error');
+    if (!stale(run)) yahooMsg('Something went wrong talking to Yahoo. Try again.', 'error');
   } finally {
     if (busyRun === run) busyRun = null;
   }
@@ -1127,6 +1128,7 @@ async function startYahooImport(run) {
   if (stale(run)) return abandon(run);
   if (!s.configured) return yahooMsg('Yahoo sign-in isn’t set up on this server yet.', 'error');
   if (!s.signedIn) {
+    signingIn = true;
     location.href = '/api/auth/login';
     return;
   }
@@ -1244,6 +1246,8 @@ $('yahoo-disconnect').addEventListener('click', async () => {
   const logged = state.draft.picks.length;
   if (logged && !confirm(`Disconnecting puts your own setup back. The ${logged} pick${logged > 1 ? 's' : ''} logged with the Yahoo league will be cleared. Continue?`)) return;
   // The user's own setup comes back as saved, including anything another tab changed.
+  // A sign-in still loading would come back and connect again, so stop it.
+  if (signingIn) { window.stop(); signingIn = false; }
   state.yahoo = null;
   yahooRun++;
   state.league = { ...YAHOO_DEFAULTS };
