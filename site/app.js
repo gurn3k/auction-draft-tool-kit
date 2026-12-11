@@ -6,6 +6,7 @@ import { projectionsFromCsv } from './lib/csv.js';
 import { fitDrivers, fitFactor, fitStrength, needWeights, worthToYou } from './lib/fit.js';
 import { findPlayer } from './lib/match.js';
 import { customId } from './lib/names.js';
+import { startTour } from './tour.js';
 
 const STORE = 'cap-drafter:v1';
 const $ = (id) => document.getElementById(id);
@@ -375,6 +376,26 @@ const HELP_SEEN = 'cap-drafter:help-seen';
 $('help-open').addEventListener('click', () => $('help').showModal());
 $('help').addEventListener('close', () => {
   try { localStorage.setItem(HELP_SEEN, '1'); } catch { /* storage blocked: it shows again next time */ }
+});
+// The tour: one real control at a time, in the order they're used in a draft.
+// Steps that open or scroll something put it back when the tour ends.
+$('help-tour').addEventListener('click', () => {
+  $('help').close();
+  const setup = $('setup');
+  const setupWasOpen = setup.open;
+  const wrap = document.querySelector('.board .table-wrap');
+  const boardLeft = wrap.scrollLeft;
+  startTour([
+    { target: () => setup, before: () => { setup.open = true; }, text: 'Start here. Match your league\'s budget, teams, roster spots and categories. Yahoo\'s defaults are filled in.' },
+    { target: () => $('search'), text: 'When a player is nominated, type his name here and press Enter. That puts him on the block.' },
+    { target: () => document.querySelector('#block .b-bid'), text: 'Bid to: the most to pay for the player on the block. It\'s what he\'s worth to your team, capped by what you can afford.' },
+    { target: () => $('log-form'), text: 'When he sells, enter the price and the team that bought him. Every price updates for the money and spots left.' },
+    // The board's first column sticks while it scrolls sideways, so start it at the left edge.
+    { target: () => document.querySelector('#players-body td.val[data-edit]'), before: () => { wrap.scrollLeft = 0; }, text: 'Disagree with a price? Click it to set your own. Everyone else re-prices around it.' },
+  ], {
+    returnFocus: $('help-open'),
+    onEnd: () => { setup.open = setupWasOpen; wrap.scrollLeft = boardLeft; },
+  });
 });
 function welcome() {
   let seen = false;

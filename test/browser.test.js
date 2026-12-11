@@ -36,7 +36,8 @@ before(async () => {
     server.stdout.on('data', (d) => String(d).includes('Serving') && resolve());
     server.on('exit', (code) => reject(new Error(`preview server exited (${code})`)));
   });
-  browser = await chromium.launch();
+  // CHROME_PATH runs the tests on an installed Chrome instead of Playwright's own build.
+  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 });
 
 after(async () => {
@@ -325,6 +326,141 @@ test('a My value that Live has to move says so plainly, up or down', { skip }, a
   await page.click(`#players-body tr[data-id="${ids[2]}"] td.player`);
   assert.equal(await page.textContent('#b-live'), '$35');
   assert.match(await page.textContent('#b-note'), /Your \$3 is raised to \$\d+ so the prices add up to the league’s money\. Live is \$35, not \$\d+, so live prices add up to the \$35 left\./);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+// ---------- first visit: a short welcome, then an optional tour ----------
+
+// Visible words in the welcome, with the "How the prices are made" fold closed.
+const welcomeWords = (page) => page.evaluate(() => {
+  const d = document.getElementById('help');
+  const clone = d.cloneNode(true);
+  clone.querySelectorAll('details > :not(summary)').forEach((n) => n.remove());
+  return clone.textContent.trim().split(/\s+/).length;
+});
+
+// Does the tour's ring sit over the element, and is the element on screen?
+const ringOver = (page, selector) => page.evaluate((sel) => {
+  const t = document.querySelector(sel).getBoundingClientRect();
+  const r = document.querySelector('.tour-ring').getBoundingClientRect();
+  const inView = t.top >= 0 && t.top < innerHeight;
+  // A ring is kept 2px inside the window, so a full-width control is ringed to that edge.
+  return inView && r.left <= Math.max(t.left, 2) + 1 && r.top <= Math.max(t.top, 2) + 1
+    && r.right >= Math.min(t.right, innerWidth - 2) - 1 && r.bottom >= Math.min(t.bottom, innerHeight - 2) - 1;
+}, selector);
+
+const TOUR = ['#setup', '#search', '#block .b-bid', '#log-form', '#players-body td.val[data-edit]'];
+
+test('a first visit opens a short welcome, with the detail folded away', { skip }, async () => {
+  const page = await open({ firstVisit: true });
+  assert.equal(await page.isVisible('#help'), true);
+  const words = await welcomeWords(page);
+  assert.ok(words <= 70, `the welcome is ${words} words; keep it to 70 or fewer`);
+  assert.equal(await page.$eval('#help details', (d) => d.open), false);
+  assert.equal(await page.isVisible('#help-tour'), true);
+  assert.equal(await page.isVisible('#help-close'), true);
+  await page.click('#help-close');
+  await page.reload();
+  await page.waitForSelector('#players-body tr');
+  assert.equal(await page.isVisible('#help'), false, 'closing it marks it seen');
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+for (const [width, height] of [[1280, 900], [390, 844]]) {
+  test(`the tour steps through the 5 real controls, back and forth, at ${width}px`, { skip }, async () => {
+    const page = await open({ firstVisit: true, width, height });
+    await page.click('#help-tour');
+    assert.equal(await page.isVisible('#help'), false);
+    for (let i = 0; i < TOUR.length; i++) {
+      await page.waitForFunction((n) => document.querySelector('.tour-step')?.textContent.includes(`${n} of 5`), i + 1);
+      await page.waitForTimeout(400);
+      assert.ok(await ringOver(page, TOUR[i]), `step ${i + 1} highlights ${TOUR[i]}`);
+      const card = await page.$eval('.tour-card', (c) => { const r = c.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; });
+      assert.ok(card.l >= 0 && card.r <= width && card.t >= 0 && card.b <= height, `step ${i + 1}'s card is on screen`);
+      if (i === 1) {
+        await page.click('.tour-back');
+        await page.waitForFunction(() => document.querySelector('.tour-step').textContent.includes('1 of 5'));
+        await page.click('.tour-next');
+        await page.waitForFunction(() => document.querySelector('.tour-step').textContent.includes('2 of 5'));
+        await page.waitForTimeout(400);
+      }
+      if (i < TOUR.length - 1) await page.click('.tour-next');
+    }
+    assert.match(await page.textContent('.tour-next'), /Done/);
+    await page.click('.tour-next');
+    assert.equal(await page.$('.tour'), null, 'Done removes the tour');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+}
+
+test('Escape ends the tour, focus goes back, and How it works can start it again', { skip }, async () => {
+  const page = await open();
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForSelector('.tour-card');
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tour-next')), true, 'focus moves into the tour');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.tour-card')), true, 'Tab stays inside the tour');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('.tour'), null);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'help-open');
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForSelector('.tour-card');
+  await page.click('.tour-skip');
+  assert.equal(await page.$('.tour'), null);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('the tour leaves the page as it found it: setup, board scroll, focus, nothing inert', { skip }, async () => {
+  const page = await open({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    document.getElementById('setup').open = false;
+    document.querySelector('.board .table-wrap').scrollLeft = 120;
+  });
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  for (let i = 0; i < 5; i++) {
+    await page.waitForFunction((n) => document.querySelector('.tour-step')?.textContent.startsWith(`${n} of`), i + 1);
+    await page.click('.tour-next');
+  }
+  assert.equal(await page.$('.tour'), null);
+  const after = await page.evaluate(() => ({
+    setupOpen: document.getElementById('setup').open,
+    left: document.querySelector('.board .table-wrap').scrollLeft,
+    focus: document.activeElement?.id,
+    inert: [...document.body.children].filter((n) => n.inert).map((n) => n.tagName),
+  }));
+  assert.deepEqual(after, { setupOpen: false, left: 120, focus: 'help-open', inert: [] });
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test('Escape still ends the tour after a click on the dimmed page, and a second tour never stacks', { skip }, async () => {
+  const page = await open();
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForSelector('.tour-card');
+  await page.mouse.click(5, 895);
+  await page.click('.tour-text');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('.tour'), null, 'Escape works with focus anywhere');
+  await page.evaluate(async () => {
+    const { startTour } = await import('./tour.js');
+    const steps = [{ target: () => document.getElementById('search'), text: 'a' }];
+    startTour(steps);
+    startTour(steps);
+  });
+  assert.equal(await page.locator('.tour').count(), 1);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.evaluate(() => [...document.body.children].filter((n) => n.inert).length), 0);
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
