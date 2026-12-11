@@ -23,6 +23,7 @@ Cap Drafter prices every player for your league and re-prices the board after ev
 - **Live re-pricing.** Log a sale (player, price, team) and the money and spots left are shared out again over the players still available. The board shows the room's inflation as it happens.
 - **Bid to.** The most I should pay: the live price, adjusted toward the categories my roster is short in, and capped at what I can actually bid.
 - **Room awareness.** Every team's money left, open spots and max bid, so you can see who can still afford a player.
+- **A 30-second start.** A short welcome, then an optional 5-step tour that rings the real controls one at a time: League setup, search, Bid to, Log pick and a price on the board.
 - **Your own prices.** Type your own value for any player and the rest re-price around it, or upload a CSV to replace the bundled 2025-26 stats.
 
 ## How I approached it
@@ -34,7 +35,7 @@ I recorded each decision as an ADR while I built, including the ones that revers
 | [0001 Web app first](docs/adr/0001-web-app-first.md) | The ideal home is a browser extension inside Yahoo's draft room. I shipped the smallest thing that could be used in a real draft, and kept the engine free of DOM code so an extension can reuse it unchanged. |
 | [0002 Valuation method](docs/adr/0002-valuation-method.md) | z-scores against the players who actually get drafted, not the whole league. Shooting percentages are scored by volume-weighted impact, and money is split by value over replacement. The known simplifications are listed rather than hidden. |
 | [0006 Worth to you](docs/adr/0006-worth-to-you.md) | League prices ignore your roster. This tilts the price by up to ±20% toward the categories you're losing. The tilt builds up as you fill the first half of your roster. |
-| [0005 Yahoo sync, parked](docs/adr/0005-yahoo-sign-in.md) | I built sign-in, league import and live draft sync. Then Yahoo started requiring approval for its Fantasy API, so it waits on a private branch until approval comes through, rather than shipping a button that can't work. |
+| [0005 Yahoo sync](docs/adr/0005-yahoo-sign-in.md) | I built sign-in, league import and live draft sync. Then Yahoo started requiring approval for its Fantasy API, so I applied rather than ship a button that couldn't work. Yahoo has since approved reading league settings, so league import is being rebuilt to that agreement and is in testing. Live draft sync needs a further approval. |
 | [0007 Licensed data](docs/adr/0007-licensed-player-data.md) | Before launch I checked the stats source's terms. They ruled out tools built on scraped data, so I compared five alternatives, switched to a licensed API, and checked the new data matched the old exactly. |
 | [0009 Extension and Yahoo's terms](docs/adr/0009-chrome-extension-and-yahoo-terms.md) | A Chrome extension that reads Yahoo's draft room could skip the API approval, but Yahoo's terms ban automated data collection without permission, so it swaps an approval for a terms risk. I chose a read-only side panel that never touches Yahoo's pages, kept waiting on the API, and emailed Yahoo about the extension's use. |
 | [0010 Notes, not hand-set prices](docs/adr/0010-player-notes.md) | I set one player's price by hand after a season that looked like an anomaly, then reversed it: prices stay computed from data for everyone, and a note on his card flags the anomaly instead. |
@@ -46,16 +47,15 @@ I recorded each decision as an ADR while I built, including the ones that revers
 
 ## How I know the numbers are right
 
-- **The maths is tested.** 90 tests run with `npm test`. They check that whole-dollar values add up to exactly teams × budget, and that live prices share out exactly the money left, across 350 random leagues with My values, rookies and random legal picks. They also check that illegal picks and unclear typed amounts are refused, and that CSV import and name matching work. 10 of them drive the page in headless Chromium when Playwright is installed, and are skipped when it isn't, as in CI.
+- **The maths is tested.** 97 tests run with `npm test`. They check that whole-dollar values add up to exactly teams × budget, and that live prices share out exactly the money left, across 350 random leagues with My values, rookies and random legal picks. They also check that illegal picks and unclear typed amounts are refused, and that CSV import and name matching work. 16 of them drive the page in headless Chromium when Playwright is installed (or an installed Chrome, with `CHROME_PATH`), including the welcome and the tour at desktop and phone widths. They're skipped when Playwright isn't installed, as in CI.
 - **The data is cross-checked.** Moving to licensed data changed no one's value (checked on 2026-10-19). Today, with Yahoo defaults, rookie values and the missed-games discount: Nikola Jokić $75, Victor Wembanyama $70, Shai Gilgeous-Alexander $64, and 156 players priced at exactly $2,400. A test keeps these figures in line with the code.
 - **It has been used in a live draft run.** I ran it beside a Yahoo draft room on 2026-10-18.
 - **I tried to break it.** A review on 2026-11-13 found 18 problems, the worst a Value column that added up to $2,402 in a $2,400 league. All 18 are fixed, each with a test. Every finding, and what's still open: [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## What's next
 
-- Live Yahoo sync: applied to Yahoo for Fantasy API access, awaiting approval.
-- Chrome extension: the Chrome Web Store developer application follows Yahoo's approval.
-- These go in that order so the product is fully compliant at each step.
+- League import from Yahoo: approved by Yahoo and now in testing. It goes live once Yahoo switches on access for the app.
+- Live draft sync and a Chrome side panel beside Yahoo's draft room, each once Yahoo approves it, so the product stays within its agreement at each step.
 - Positional scarcity, once real Yahoo position eligibility is available.
 - Punt builds. The engine already takes any category list.
 
@@ -75,6 +75,7 @@ Requires Node 22.9+. The app is static, with no build step and no dependencies.
 site/            static app (deploys as-is)
   lib/           pure engine, no DOM: valuation, draft, fit, csv, match, names
   app.js         UI
+  tour.js        the on-screen tour
   data/          players.json (bundled data), rookie-history.json, projections-template.csv
   privacy.html   privacy page
 scripts/         fetch-stats.js + bdl.js (data build), serve.js (local preview)
