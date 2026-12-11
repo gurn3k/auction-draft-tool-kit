@@ -4,6 +4,6 @@ test
 scripts
 docs
 *.md
-data
+/data
 .github
 LICENSE
