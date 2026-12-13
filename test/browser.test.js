@@ -995,3 +995,65 @@ test('Escape still ends the tour after a click on the dimmed page, and a second 
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+// ---------- review of the welcome + Yahoo merge ----------
+test('the league picker opening mid-tour ends the tour, so the page never locks up', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const page = await yahooPage(context);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await page.route('**/api/yahoo/leagues', async (r) => { await gate; await r.fallback(); });
+  await page.click('#yahoo-import');
+  await page.waitForFunction(() => /Loading/.test(document.getElementById('yahoo-status').textContent));
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForSelector('.tour-card');
+  release();
+  await page.waitForSelector('#league-picker[open]');
+  assert.equal(await page.$('.tour'), null, 'the tour ended');
+  assert.equal(await page.evaluate(() => [...document.body.children].filter((n) => n.inert).length), 0);
+  await page.click('#league-cancel', { timeout: 3000 });
+  assert.match(await page.textContent('#yahoo-status'), /cancelled/);
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+test('once a Yahoo league is connected, the tour describes Import another league', { skip }, async () => {
+  const context = await yahooContext((fx) => fx);
+  const page = await yahooPage(context);
+  await importYahoo(page);
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForFunction(() => document.querySelector('.tour-step')?.textContent.startsWith('1 of'));
+  assert.doesNotMatch(await page.textContent('.tour-text'), /defaults/);
+  await page.click('.tour-next');
+  await page.waitForFunction(() => document.querySelector('.tour-step').textContent.startsWith('2 of'));
+  assert.match(await page.textContent('.tour-text'), /Import another Yahoo league/);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(page.errors, []);
+  await context.close();
+});
+
+test('the first-visit welcome never opens over a tour started while the board loads', { skip }, async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // Storage that won't keep the welcome's seen flag, so the welcome still wants to open after loading.
+  await context.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'cap-drafter:help-seen') throw new Error('blocked'); return set.call(this, k, v); }; });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await context.route('**/data/players.json', async (r) => { await gate; await r.fallback(); });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(base, { waitUntil: 'domcontentloaded' });
+  await page.click('#help-open');
+  await page.click('#help-tour');
+  await page.waitForSelector('.tour-card');
+  release();
+  await page.waitForSelector('#players-body tr');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.getElementById('help').open), false, 'the welcome stayed shut');
+  await page.click('.tour-skip', { timeout: 3000 });
+  assert.equal(await page.$('.tour'), null);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

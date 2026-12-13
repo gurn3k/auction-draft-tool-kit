@@ -7,7 +7,7 @@ import { fitDrivers, fitFactor, fitStrength, needWeights, worthToYou } from './l
 import { findPlayer } from './lib/match.js';
 import { customId } from './lib/names.js';
 import { leagueFromYahoo, userEdits } from './lib/yahoo.js';
-import { startTour } from './tour.js';
+import { endTour, startTour } from './tour.js';
 
 const STORE = 'cap-drafter:v1';
 // Picks logged while a Yahoo league is connected. They're the user's own entries
@@ -462,9 +462,12 @@ $('help-tour').addEventListener('click', () => {
   const boardLeft = wrap.scrollLeft;
   // Open League setup first: a control inside a closed panel isn't visible, so the tour would pass it over.
   setup.open = true;
+  const connected = !!state.yahoo;
   startTour([
-    { target: () => setup, before: () => { setup.open = true; }, text: 'Start here. Match your league\'s budget, teams, roster spots and categories. Yahoo\'s defaults are filled in.' },
-    { target: () => $('yahoo-import'), before: () => { setup.open = true; }, text: 'On Yahoo? Connect it to fill in your league\'s budget, teams, roster spots and categories for you. Nothing from Yahoo is saved.' },
+    { target: () => setup, before: () => { setup.open = true; }, text: 'Start here. Match your league\'s budget, teams, roster spots and categories.' },
+    { target: () => $('yahoo-import'), before: () => { setup.open = true; }, text: connected
+      ? 'Import another Yahoo league here, or Disconnect to go back to your own setup. Nothing from Yahoo is saved.'
+      : 'On Yahoo? Connect it to fill in your league\'s budget, teams, roster spots and categories for you. Nothing from Yahoo is saved.' },
     { target: () => $('search'), text: 'When a player is nominated, type his name here and press Enter. That puts him on the block.' },
     { target: () => document.querySelector('#block .b-bid'), text: 'Bid to: the most to pay for the player on the block. It\'s what he\'s worth to your team, capped by what you can afford.' },
     { target: () => $('log-form'), text: 'When he sells, enter the price and the team that bought him. Every price updates for the money and spots left.' },
@@ -478,7 +481,8 @@ $('help-tour').addEventListener('click', () => {
 function welcome() {
   let seen = false;
   try { seen = localStorage.getItem(HELP_SEEN) === '1'; } catch { /* treat as a first visit */ }
-  if (!seen && !$('help').open) $('help').showModal();
+  // Not over a running tour: the tour makes the page inert, which would trap the dialog.
+  if (!seen && !$('help').open && !document.querySelector('.tour')) $('help').showModal();
 }
 
 $('csv-file').addEventListener('change', async (e) => {
@@ -1193,6 +1197,7 @@ async function chooseLeague(run) {
       [`${l.teams} teams`, l.scoring === 'point' || l.scoring === 'headpoint' ? 'points' : 'categories', status[l.draftStatus]].filter(Boolean).join(' · '))))));
   yahooOnScreen = true;
   renderYahoo();
+  endTour(); // the tour makes the page inert, which would trap the picker
   if (!$('league-picker').open) $('league-picker').showModal();
 }
 
