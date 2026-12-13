@@ -15,7 +15,8 @@ createServer(async (req, res) => {
   try {
     // Inside the try: a malformed escape like %E0%A4%A makes decodeURIComponent throw.
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    const file = join(ROOT, path.endsWith('/') ? `${path}index.html` : path);
+    // On Windows, normalize turns "/" into "\", so check both separators.
+    const file = join(ROOT, /[\\/]$/.test(path) ? `${path}index.html` : path);
     const body = await readFile(file);
     res.writeHead(200, { ...HEADERS, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
     res.end(body);
