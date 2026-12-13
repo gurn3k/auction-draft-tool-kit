@@ -21,7 +21,7 @@ Cap Drafter prices every player for your league and re-prices the board after ev
 
 ## What it does
 
-- **Prices for your league.** Set the budget, teams, roster spots and categories. Each player gets a whole-dollar value, and together the values spend exactly the league's money.
+- **Prices for your league.** Connect Yahoo to import your league, or set the budget, teams, roster spots and categories by hand. Each player gets a whole-dollar value, and together the values spend exactly the league's money.
 - **Live re-pricing.** Log a sale (player, price, team) and the money and spots left are shared out again over the players still available. The board shows the room's inflation as it happens.
 - **Bid to.** The most I should pay: the live price, adjusted toward the categories my roster is short in, and capped at what I can actually bid.
 - **Room awareness.** Every team's money left, open spots and max bid, so you can see who can still afford a player.
@@ -50,9 +50,10 @@ I recorded each decision as an ADR while I built, including the ones that revers
 
 ## How I know the numbers are right
 
-- **The maths is tested.** 97 tests run with `npm test`. They check that whole-dollar values add up to exactly teams × budget, and that live prices share out exactly the money left, across 350 random leagues with My values, rookies and random legal picks. They also check that illegal picks and unclear typed amounts are refused, and that CSV import and name matching work. 16 of them drive the page in headless Chromium when Playwright is installed (or an installed Chrome, with `CHROME_PATH`), including the welcome and the tour at desktop and phone widths. They're skipped when Playwright isn't installed, as in CI.
+- **The maths is tested.** 152 tests run with `npm test`. They check that whole-dollar values add up to exactly teams × budget, and that live prices share out exactly the money left, across 350 random leagues with My values, rookies and random legal picks. They also check that illegal picks and unclear typed amounts are refused, that CSV import and name matching work, and that Yahoo data is parsed safely and never saved. 43 of them drive the page in headless Chromium when Playwright is installed (or an installed Chrome, with `CHROME_PATH`), including the welcome, the tour at desktop and phone widths, and Connect Yahoo against a stubbed Yahoo API. They're skipped when Playwright isn't installed, as in CI.
 - **The data is cross-checked.** Moving to licensed data changed no one's value (checked on 2026-10-19). Today, with Yahoo defaults, rookie values and the missed-games discount: Nikola Jokić $75, Victor Wembanyama $70, Shai Gilgeous-Alexander $64, and 156 players priced at exactly $2,400. A test keeps these figures in line with the code.
 - **It has been used in a live draft run.** I ran it beside a Yahoo draft room on 2026-10-18.
+- **Connect Yahoo works on a real league.** On 2026-12-12, on the live site, it imported my own 12-team league: teams, roster spots and all 9 categories.
 - **I tried to break it.** A review on 2026-11-13 found 18 problems, the worst a Value column that added up to $2,402 in a $2,400 league. All 18 are fixed, each with a test. Every finding, and what's still open: [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## What's next
