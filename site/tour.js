@@ -22,6 +22,9 @@ const shown = (n) => {
   return r.width > 0 && r.height > 0;
 };
 
+// Ends the running tour, if any: call it before opening a modal, which an inert page would trap.
+export function endTour() { endActive?.(); }
+
 /**
  * @param {{ target: () => Element | null, text: string, before?: () => void }[]} steps
  *   target must have no side effects; before runs as its step is shown.
